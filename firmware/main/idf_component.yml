@@ -1,0 +1,14 @@
+dependencies:
+  idf: ">=6.1"
+  espressif/usb_host_uvc:
+    version: "2.6.0"
+    # 2.6.0 plus a bulk-payload-boundary fix for the MS2130, generated at configure time from the registry zip and
+    # patches/usb_host_uvc/*.patch (cmake/patched_component.cmake).
+    override_path: "../.patched/usb_host_uvc"
+  # Ranges take the newest compatible release. The exact versions a build used are recorded in the tracked lock
+  # file (dependencies.lock), so an upgrade shows up as a diff instead of happening silently. To move to the newest
+  # releases: ./idf-oneboard.sh update-dependencies.
+  espressif/led_strip: "^3.1.0"
+  espressif/mdns: "^1.4.0"
+  # cJSON left ESP-IDF in v6.0
+  espressif/cjson: "^1.7.19"
