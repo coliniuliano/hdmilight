@@ -235,9 +235,29 @@ static void decode_task(void *arg)
     for (int c = 0; c < 2; c++) { TaskStatus_t ts; vTaskGetInfo(idle[c], &ts, pdFALSE, eRunning); idle_prev[c] = ts.ulRunTimeCounter; }
 
     while (1) {
+        /* The TV is off and the LEDs follow it: the capture chip has no core power, so there is nothing
+         * to wait for and nothing to decode. Zero the rates too -- they are measured here, and left alone
+         * they would have the status page reporting 30 fps while nothing is running. */
+        if (hl_board_leds_blank()) {
+            if (s_stat.fps != 0.f) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                s_stat.fps = s_stat.decode_ms = s_stat.pipeline_ms = 0.f;
+                s_stat.cpu_pct[0] = s_stat.cpu_pct[1] = 0;
+                xSemaphoreGive(s_lock);
+            }
+            last_report = now_ms();           /* do not count the idle time in the next window */
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
         hl_capture_frame_t f;
         if (!hl_capture_take_newest(&f, pdMS_TO_TICKS(2000))) {
-            if (!hl_capture_connected()) ESP_LOGW(TAG, "no grabber");
+            /* "no grabber" is a fault: nothing answered on USB while it should be there. When we switched the
+             * capture chip off ourselves (the TV went to standby between this wait starting and timing out), its
+             * absence is the expected consequence, so say that instead of raising an alarm. */
+            if (!hl_capture_connected()) {
+                if (hl_board_capture_powered()) ESP_LOGW(TAG, "no grabber");
+                else ESP_LOGI(TAG, "no grabber: its core supply is off");
+            }
             continue;
         }
         /* Decode at most CONFIG_HL_CAPTURE_FPS per second: after a hot-plug the dongle has been seen streaming
@@ -322,21 +342,24 @@ static void decode_task(void *arg)
 }
 
 /* ---- LED output (core 1) ------------------------------------------------ */
+/* How long the strip takes to fade out when the TV goes off. */
+#define FADE_OUT_MS 1000
+
 static void led_task(void *arg)
 {
     static hl_f3 black[MAX_LEDS];
-    const TickType_t period = pdMS_TO_TICKS(1000 / CONFIG_HL_OUTPUT_HZ);
+    const int period_ms = 1000 / CONFIG_HL_OUTPUT_HZ;
+    const TickType_t period = pdMS_TO_TICKS(period_ms);
     TickType_t last = xTaskGetTickCount();
     bool dark = false;
+    int fade_ms = 0;        /* how far into the fade out we are; FADE_OUT_MS = fully out */
     while (1) {
         int64_t now = now_ms();
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_pipe_ok) {
-            bool tv_off = hl_board_leds_blank();      /* oneboard build with CEC following on: the TV is in standby */
-            if (tv_off || now - s_last_frame_ms > s_cfg.no_signal_ms) {
+            if (now - s_last_frame_ms > s_cfg.no_signal_ms) {
                 if (!dark) {
-                    if (tv_off) ESP_LOGW(TAG, "the TV is in standby, fading out");
-                    else ESP_LOGW(TAG, "no signal for %u ms, fading out", s_cfg.no_signal_ms);
+                    ESP_LOGW(TAG, "no signal for %u ms, fading out", s_cfg.no_signal_ms);
                     dark = true;
                 }
                 hl_smooth_set_targets(&s_pipe.smooth, black, now);
@@ -349,7 +372,19 @@ static void led_task(void *arg)
         }
         if (s_cfg.out_mode == 1) memset(s_rgb, 0, (size_t)s_n_leds * 3);
         else if (s_cfg.out_mode == 2) for (int i = 0; i < s_n_leds; i++) memcpy(s_rgb + i * 3, s_cfg.out_rgb, 3);
+        /* The TV is off and the LEDs are set to follow it: take the whole strip down to nothing, past the
+         * minimum backlight -- that floor belongs to a picture, and being off is not one. The fade ending
+         * is what puts the board to sleep, so there is no second timer to keep in step with it. */
+        const bool tv_off = hl_board_leds_blank();
+        if (tv_off && fade_ms == 0) ESP_LOGW(TAG, "the TV is in standby, fading out");
+        fade_ms = !tv_off ? 0 : (fade_ms + period_ms < FADE_OUT_MS ? fade_ms + period_ms : FADE_OUT_MS);
+        if (fade_ms) {
+            const uint32_t gain = 256 - (256u * (uint32_t)fade_ms) / FADE_OUT_MS;   /* 256 down to 0 */
+            for (int i = 0; i < s_n_leds * 3; i++) s_rgb[i] = (uint8_t)(((uint32_t)s_rgb[i] * gain) >> 8);
+        }
+        const bool idle = fade_ms >= FADE_OUT_MS;
         xSemaphoreGive(s_lock);
+        hl_board_set_idle(idle);
         hl_leds_write(s_rgb, s_n_leds);   /* the RMT transfer takes a few ms: never under the lock the decode task needs */
         vTaskDelayUntil(&last, period);
     }

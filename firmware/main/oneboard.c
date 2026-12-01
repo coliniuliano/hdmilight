@@ -3,6 +3,7 @@
  *   GET  /api/board                     splitter and capture-chip state as JSON
  *   GET  /api/edid?which=source|tv|ms2130   256 bytes: what the source is shown / what each sink reported
  *   POST /api/cec?tv=on|off&follow=0|1  switch the TV on or off over CEC / LEDs dark while the TV is off (cec.c);
+ *                                       rx=splitter|esp32 picks who listens to the CEC bus (stored);
  *                                       bench: &send=<hex> puts one frame on the bus
  *   POST /api/ms2130?power=on|off|cycle the MS2130's 1.1 V core supply (off also drops it from USB)
  *   GET  /api/ms2130/flash?id=1         JEDEC id of the MS2130's boot flash as JSON
@@ -10,6 +11,7 @@
  *   POST /api/ms2130/flash              body = an MS2130 image (checked, written, verified)
  *   GET  /api/reg?page=20&reg=0[&count=N]   read 1 to 256 GSV2001 registers (hex page and register) as JSON
  *   POST /api/reg?page=20&reg=46&val=84     write one GSV2001 register (the console's 'reg')
+ *   POST /api/hdmi?restart=1            pulse the splitter's reset line and set it up again
  *   POST /api/hdmi?passthrough=0|1&scale=0|1&tvhdcp=0|1&drive=0..2   bench: set the splitter up differently and restart it
  *   GET  /api/i2c                       the addresses answering on the splitter's I2C bus (the console's 'i2c')
  *   GET  /api/incident                  the last time the input stayed without a picture with a source present
@@ -18,6 +20,8 @@
  * ms2130_usb.c adds /api/ms2130/usb for the same flash over USB, registered from here. */
 #include "board.h"
 #include "oneboard.h"
+#include "esp_timer.h"
+#include "esp_rom_sys.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -33,6 +37,7 @@
 static const char *TAG = "board";
 _Static_assert(HL_BOARD_LED_GPIO == ONEBOARD_PIN_LED_DATA, "board.h and oneboard.h disagree about the LED strip's pin");
 static bool s_ms_on = true;
+static volatile bool s_idle;      /* the TV is off and the LEDs follow it: see hl_board_set_idle */
 
 static void pins(uint64_t mask, gpio_mode_t mode)
 {
@@ -66,6 +71,20 @@ void hl_ms2130_power(bool on)
 bool hl_ms2130_powered(void) { return s_ms_on; }
 void hl_ms2130_cycle(int off_ms) { hl_ms2130_power(false); vTaskDelay(pdMS_TO_TICKS(off_ms)); hl_ms2130_power(true); }
 
+/* The TV is off and the LEDs are set to follow it, so nothing downstream of the splitter has any work:
+ * the capture chip's 1.1 V core goes off (which drops it from USB, and capture.c reopens the stream when
+ * it comes back) and the status LED with it. The splitter itself keeps running -- its TV hot-plug bit is
+ * the only way the TV coming back on is noticed. */
+void hl_board_set_idle(bool idle)
+{
+    if (idle == s_idle) return;
+    s_idle = idle;
+    ESP_LOGI(TAG, "%s", idle ? "the TV is off: capture chip and status LED off" : "the TV is back: capture chip on");
+    hl_ms2130_power(!idle);
+    if (idle) gpio_set_level(ONEBOARD_PIN_STATUS_LED, 0);
+}
+bool hl_board_idle(void) { return s_idle; }
+
 void hl_board_start(void)
 {
     ESP_LOGI(TAG, "HDMI Light v3 oneboard (revision A): MS_PWR_EN reads %d (1 = MS2130 core on), GSV INT reads %d",
@@ -75,6 +94,8 @@ void hl_board_start(void)
 }
 
 bool hl_board_leds_blank(void) { return hl_cec_leds_blank(); }
+
+bool hl_board_capture_powered(void) { return hl_ms2130_powered(); }
 
 /* ---- the capture chip's flash over the serial console (tools/ms2130_serial.py) -------------------------- *
  * The console takes printable lines of at most 95 characters, so the image travels as hex:
@@ -176,7 +197,45 @@ void hl_board_console_help(void)
            "  flashid                JEDEC id of the capture chip's flash over SPI (switches it off meanwhile)\n"
            "  flash read|begin|commit  the capture chip's flash over SPI, as hex lines: tools/ms2130_serial.py\n"
            "  tv on|off              switch the TV on or off over CEC\n"
-           "  tv follow on|off       LEDs fade out while the TV is off\n");
+           "  tv follow on|off       LEDs fade out while the TV is off\n"
+           "  tv rx esp32|splitter   who listens to the CEC bus: the ESP32's own pin (default) or the splitter (stored)\n"
+           "  cectest [rx]           are the ESP32's two CEC pins connected? / rx: does its receiver decode frames?\n"
+           "  gsv lines              is an I2C line to the splitter bridged to its reset line, or open?\n");
+}
+
+/* bench: do the module's two CEC pins reach the board? IO22 listens to the bus through 1M, which loses against
+ * either of the ESP32's internal pulls, so reading its level says nothing about the joint. Timing does: charge
+ * the pin through its pull-up, let go, and a connected pin is drained by the board within microseconds while an
+ * open one holds its charge for milliseconds. IO21 has 100k to ground; IO22 only drains while Q1 holds the bus low. */
+#define OPEN_AFTER_US 20000
+static int drain_us(int pin)           /* -1: still charged after OPEN_AFTER_US */
+{
+    gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY); esp_rom_delay_us(3000);
+    gpio_set_pull_mode(pin, GPIO_FLOATING);
+    const int64_t t0 = esp_timer_get_time();
+    while (esp_timer_get_time() - t0 < OPEN_AFTER_US) if (!gpio_get_level(pin)) return (int)(esp_timer_get_time() - t0);
+    return -1;
+}
+static int slowest_drain_us(int pin)   /* of five tries; -1 if any stayed charged */
+{
+    int worst = 0;
+    for (int i = 0; i < 5; i++) { const int t = drain_us(pin); if (t < 0) return -1; if (t > worst) worst = t; }
+    return worst;
+}
+static void cec_pin_test(void)
+{
+    const int RX = ONEBOARD_PIN_CEC_RX, TX = ONEBOARD_PIN_CEC_TX;
+    gpio_set_level(TX, 0); gpio_set_direction(TX, GPIO_MODE_INPUT);
+    const int tx = slowest_drain_us(TX);
+    gpio_set_pull_mode(TX, GPIO_FLOATING); gpio_set_direction(TX, GPIO_MODE_OUTPUT);
+    gpio_set_level(TX, 1); esp_rom_delay_us(2000);          /* Q1 on: the bus is low */
+    const int rx = slowest_drain_us(RX);
+    gpio_set_level(TX, 0);
+    if (tx < 0) printf("CEC transmit pin (IO21, module pad 16): OPEN, still charged after %d ms\n", OPEN_AFTER_US / 1000);
+    else printf("CEC transmit pin (IO21, module pad 16): connected, drained in %d us\n", tx);
+    if (rx >= 0) printf("CEC receive pin (IO22, module pad 17): connected, drained in %d us with the bus held low\n", rx);
+    else if (tx < 0) printf("CEC receive pin (IO22, module pad 17): cannot tell, the transmit pin has to work to pull the bus low\n");
+    else printf("CEC receive pin (IO22, module pad 17): OPEN, still charged after %d ms with the bus held low\n", OPEN_AFTER_US / 1000);
 }
 
 bool hl_board_console(int argc, char **argv)
@@ -198,6 +257,10 @@ bool hl_board_console(int argc, char **argv)
         printf("capture chip: core %s, USB %s\n", hl_ms2130_powered() ? "on" : "off", hl_capture_connected() ? "streaming" : "not streaming");
         printf("TV: %s (CEC says %s), LEDs %s it; %lu CEC frames heard, last %s; %lu commands sent\n", c.tv, c.tv_cec,
                c.follow ? "follow" : "ignore", (unsigned long)c.frames, c.last[0] ? c.last : "-", (unsigned long)c.sent);
+        printf("CEC receiver: %s", !strcmp(c.rx, "esp32") ? "the ESP32's own pin" : "the splitter");
+        if (!strcmp(c.rx, "esp32")) printf(", %lu frames dropped half-way%s%s%s", (unsigned long)c.rx_errors, c.rx_paused ? ", PAUSED (pin chattering)" : "",
+                                           c.last_tx[0] ? "; last frame sent: " : "", c.last_tx);
+        printf("\n");
     } else if (!strcmp(argv[0], "usb")) {
         char buf[256]; int n = hl_msusb_list(buf, sizeof buf);
         if (n < 0) printf("busy (a flash job is running)\n"); else if (n == 0) printf("no USB device\n"); else printf("%s", buf);
@@ -208,10 +271,18 @@ bool hl_board_console(int argc, char **argv)
         hl_msusb_job_t j; hl_msusb_status(&j);
         static const char *st[] = { "idle", "running", "done", "failed" };
         printf("%s %s %d %%  %s\n", st[j.state], j.stage, j.pct, j.msg);
+    } else if (!strcmp(argv[0], "cectest") && argc >= 2 && !strcmp(argv[1], "rx")) {
+        int n = hl_cec_selftest(10);
+        if (n < 0) printf("the splitter's receiver is selected: 'tv rx esp32' first\n");
+        else printf("ESP32 CEC receiver: %d of 10 test frames decoded from the pin\n", n);
+    } else if (!strcmp(argv[0], "cectest")) {
+        cec_pin_test();
     } else if (!strcmp(argv[0], "pins")) {
         /* inputs only: RESETB is an output-only pin, which always reads back 0 */
         printf("GSV INT %d, CSB %d | MS_PWR_EN %d, MS GPIO0 %d | CEC bus %d\n", gpio_get_level(ONEBOARD_PIN_GSV_INT), gpio_get_level(ONEBOARD_PIN_GSV_CSB),
                gpio_get_level(ONEBOARD_PIN_MS_PWR_EN), gpio_get_level(ONEBOARD_PIN_MS_DET), gpio_get_level(ONEBOARD_PIN_CEC_RX));
+    } else if (!strcmp(argv[0], "gsv") && argc >= 2 && !strcmp(argv[1], "lines")) {
+        hl_hdmi_bench_lines();
     } else if (!strcmp(argv[0], "i2c")) {
         char buf[200]; int n = hl_hdmi_i2c_scan(buf, sizeof buf);
         if (n < 0) printf("the I2C bus is not up yet\n"); else if (n == 0) printf("nothing answers\n"); else printf("%d answering: %s\n", n, buf);
@@ -238,9 +309,10 @@ bool hl_board_console(int argc, char **argv)
     } else if (!strcmp(argv[0], "tv") && argc >= 2) {
         if (!strcmp(argv[1], "on") || !strcmp(argv[1], "off")) hl_cec_tv_power(!strcmp(argv[1], "on"));
         else if (!strcmp(argv[1], "follow") && argc >= 3) hl_cec_set_follow(!strcmp(argv[2], "on"));
+        else if (!strcmp(argv[1], "rx") && argc >= 3) { if (!hl_cec_set_rx(argv[2])) { printf("tv rx splitter|esp32\n"); return true; } }
         else return false;
         hl_cec_status_t c; hl_cec_get(&c);
-        printf("TV %s, LEDs %s it\n", c.tv, c.follow ? "follow" : "ignore");
+        printf("TV %s, LEDs %s it, CEC heard through %s\n", c.tv, c.follow ? "follow" : "ignore", c.rx);
     } else return false;
     return true;
 }
@@ -303,6 +375,7 @@ static esp_err_t h_board(httpd_req_t *req)
     cJSON_AddBoolToObject(m, "usb_streaming", hl_capture_connected());
     cJSON_AddNumberToObject(m, "usb_frames", hl_capture_frames_total());
     cJSON_AddBoolToObject(m, "gpio0_pin", gpio_get_level(ONEBOARD_PIN_MS_DET));
+    cJSON_AddBoolToObject(j, "idle", hl_board_idle());   /* splitter paused: the readings above are its last */
     hl_cec_status_t cs; hl_cec_get(&cs);
     cJSON *c = cJSON_AddObjectToObject(j, "cec");
     cJSON_AddStringToObject(c, "tv", cs.tv);
@@ -311,6 +384,10 @@ static esp_err_t h_board(httpd_req_t *req)
     cJSON_AddNumberToObject(c, "frames", cs.frames);
     cJSON_AddNumberToObject(c, "sent", cs.sent);
     cJSON_AddStringToObject(c, "last_frame", cs.last);
+    cJSON_AddStringToObject(c, "rx", cs.rx);
+    cJSON_AddNumberToObject(c, "rx_errors", cs.rx_errors);
+    cJSON_AddBoolToObject(c, "rx_paused", cs.rx_paused);
+    cJSON_AddStringToObject(c, "last_tx", cs.last_tx);
     return send_json(req, j);
 }
 
@@ -363,7 +440,9 @@ static esp_err_t h_reg_post(httpd_req_t *req)
 }
 
 /* POST /api/hdmi?passthrough=0|1&scale=0|1&tvhdcp=0|1&drive=0..2: set the splitter up differently and start it again
- * (bench); with no argument, only report the set-up. */
+ * (bench); &restart=1 just starts it again, keeping the set-up; with no argument, only report the set-up.
+ * Either way the chip is pulsed on GSV_RESETB and set up from scratch -- the board has no separate supply to
+ * switch, so this is the hardest reset there is short of rebooting. */
 static esp_err_t h_hdmi(httpd_req_t *req)
 {
     char v[8]; int pt = -1, sc = -1, th = -1, dr = -1;
@@ -371,7 +450,10 @@ static esp_err_t h_hdmi(httpd_req_t *req)
     if (query(req, "scale", v, sizeof v)) sc = atoi(v);
     if (query(req, "tvhdcp", v, sizeof v)) th = atoi(v);
     if (query(req, "drive", v, sizeof v)) dr = atoi(v);
-    if (pt >= 0 || sc >= 0 || th >= 0 || dr >= 0) {
+    if (query(req, "restart", v, sizeof v) && atoi(v)) {
+        ESP_LOGW(TAG, "splitter restart over HTTP");
+        hl_hdmi_setup(-1, -1, -1, -1);
+    } else if (pt >= 0 || sc >= 0 || th >= 0 || dr >= 0) {
         ESP_LOGW(TAG, "splitter set-up over HTTP: passthrough %d scale %d tvhdcp %d drive %d", pt, sc, th, dr);
         hl_hdmi_setup(pt, sc, th, dr);
     }
@@ -433,15 +515,22 @@ static esp_err_t h_cec(httpd_req_t *req)
         any = true;
     }
     if (query(req, "follow", v, sizeof v)) { hl_cec_set_follow(v[0] == '1'); any = true; }
+    char rx[12];
+    if (query(req, "rx", rx, sizeof rx)) {
+        if (!hl_cec_set_rx(rx)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "rx=splitter|esp32");
+        any = true;
+    }
     if (query(req, "tv", v, sizeof v)) {
         if (strcmp(v, "on") && strcmp(v, "off")) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "tv=on|off");
         hl_cec_tv_power(!strcmp(v, "on")); any = true;
     }
-    if (!any) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "tv=on|off and/or follow=0|1");
+    if (!any) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "tv=on|off, follow=0|1 and/or rx=splitter|esp32");
     hl_cec_status_t cs; hl_cec_get(&cs);
     cJSON *j = cJSON_CreateObject();
     cJSON_AddStringToObject(j, "tv", cs.tv);
     cJSON_AddBoolToObject(j, "follow", cs.follow);
+    cJSON_AddStringToObject(j, "rx", cs.rx);
+    if (cs.last_tx[0]) cJSON_AddStringToObject(j, "last_tx", cs.last_tx);
     return send_json(req, j);
 }
 

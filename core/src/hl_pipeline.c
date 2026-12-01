@@ -93,9 +93,14 @@ void hl_pipeline_free(hl_pipeline *p)
     memset(p, 0, sizeof(*p));
 }
 
-/* Cells the LED zones read, the black-border detector's scan lines (rows/columns at 1/3, 1/2, 2/3, a third of the
- * way in; letterbox mode: columns at 1/4, 1/2, 3/4) and, for automatic HDR detection, every 4th cell of the
- * interior so a bright picture centre is still seen. Rebuilt with the zones. */
+static void mask_cell(void *ctx, int x, int y)
+{
+    hl_pipeline *p = (hl_pipeline *)ctx;
+    if (x >= 0 && y >= 0 && x < p->gw && y < p->gh) p->cell_mask[(size_t)y * p->gw + x] = 1;
+}
+
+/* Cells the LED zones read, every cell the black-border detector's edge scans probe, and, for automatic HDR
+ * detection, every 4th cell of the interior so a bright picture centre is still seen. Rebuilt with the zones. */
 static void rebuild_cell_mask(hl_pipeline *p)
 {
     if (!p->cfg.edge_only) { free(p->cell_mask); p->cell_mask = NULL; p->cells_used = p->gw * p->gh; return; }
@@ -107,15 +112,7 @@ static void rebuild_cell_mask(hl_pipeline *p)
     for (int i = 0; i < z->n_leds; i++)
         for (uint32_t k = z->start[i]; k < z->start[i + 1]; k++)
             if (z->idx[k] < (uint32_t)cells) p->cell_mask[z->idx[k]] = 1;
-    if (p->cfg.blackborder) {
-        const int w33 = gw / 3, h33 = gh / 3, xc = gw / 2, yc = gh / 2, w25 = gw / 4;
-        const bool lb = p->bb.mode == HL_BB_LETTERBOX;
-        const int rows[3] = { h33, yc, h33 * 2 }, cols[3] = { lb ? w25 : w33, xc, lb ? w25 * 3 : w33 * 2 };
-        for (int k = 0; k < 3; k++) {
-            if (!lb) for (int x = 0; x < gw; x++) { if (x < w33 || x >= gw - w33) p->cell_mask[rows[k] * gw + x] = 1; }
-            for (int y = 0; y < gh; y++) { if (y < h33 || y >= gh - h33) p->cell_mask[y * gw + cols[k]] = 1; }
-        }
-    }
+    if (p->cfg.blackborder) hl_blackborder_cells(&p->bb, gw, gh, mask_cell, p);
     if (p->cfg.hdr_mode == HL_HDR_AUTO)
         for (int y = 2; y < gh; y += 4) for (int x = 2; x < gw; x += 4) p->cell_mask[y * gw + x] = 1;
     int n = 0;

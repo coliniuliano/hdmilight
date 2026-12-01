@@ -3,237 +3,378 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>hdmilight</title>
+<title>HDMI Light</title>
 <style>
-  :root { --bg:#111; --fg:#ddd; --mute:#888; --acc:#5ad; --card:#1b1b1b; --ok:#6c6; --bad:#e66; }
-  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
-  header { padding:12px 16px; border-bottom:1px solid #222; display:flex; justify-content:space-between; align-items:baseline; }
-  .bar { max-width:960px; margin:0 auto; padding:8px 16px 0; display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
-  .bar .slider { display:flex; align-items:center; gap:8px; flex:1 1 220px; color:var(--mute); font-size:12px; }
-  .bar input[type=range] { flex:1; width:auto; min-width:120px; padding:0; accent-color:var(--acc); }
-  .bar output { color:var(--fg); font-variant-numeric:tabular-nums; min-width:3.2em; text-align:right; }
-  button.on { outline:2px solid var(--ok); }
-  button.off { background:var(--bad); color:#000; }
-  header b { font-size:16px; }
-  main { max-width:960px; margin:0 auto; padding:12px 16px; display:grid; gap:12px; grid-template-columns:1fr; }
-  @media (min-width:760px) { main { grid-template-columns:1fr 1fr; } .wide { grid-column:1 / -1; } }
-  section { background:var(--card); border-radius:8px; padding:12px 14px; }
-  h2 { margin:0 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); }
-  .row { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
-  label { display:flex; flex-direction:column; gap:2px; font-size:12px; color:var(--mute); }
-  input, select { background:#000; color:var(--fg); border:1px solid #333; border-radius:4px; padding:5px 7px; font-size:14px; width:7em; }
-  input[type=text], input[type=password] { width:12em; }
-  input[type=color] { width:3.2em; height:2.1em; padding:2px; }
-  button { background:var(--acc); color:#000; border:0; border-radius:4px; padding:7px 12px; font-weight:600; cursor:pointer; }
-  button.sec { background:#333; color:var(--fg); }
-  .stat { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; }
-  .stat > span:nth-child(odd) { color:var(--mute); }
-  canvas { width:100%; max-width:480px; display:block; background:#000; border-radius:6px; }
-  /* the grabber frame sits inside the LED ring: ring margin 14 + depth 22 of a 480x300 canvas */
-  .live { position:relative; width:100%; max-width:640px; }
-  .live canvas { max-width:none; }
-  .live img { position:absolute; left:7.5%; top:12%; width:85%; height:76%; object-fit:fill; background:#000; }
-  .ok { color:var(--ok); } .bad { color:var(--bad); }
-  #msg { color:var(--mute); font-size:12px; min-height:1.4em; }
-  .hint { color:var(--mute); font-size:12px; margin:6px 0 0; }
-  #wstate { margin:0 0 10px; }
-  #wstate a { color:var(--acc); }
-  #ssid_sel { width:19em; max-width:100%; }
-  .unit { display:flex; align-items:center; gap:4px; color:var(--mute); font-size:14px; }
-  .row.end { align-items:flex-end; }
+  /* One page, most used first: the on/off switch and brightness, then the live view, then settings that apply as
+     they are changed, then what is set up once. No web fonts or scripts from outside: the board serves this alone. */
+  :root { --bg:#111315; --card:#191c20; --well:#111315; --line:#2b3037; --edge:#4a515b; --fg:#eef0f2; --soft:#c9cfd6; --mute:#a3abb5;
+          --acc:#f0b23c; --on-acc:#1a1405; --ok:#58c98b; --bad:#ff8a7a; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  .page { max-width:760px; margin:0 auto; padding:28px 16px 72px; display:flex; flex-direction:column; gap:18px; }
+  h1 { margin:0; font-size:19px; font-weight:600; color:var(--soft); }
+  h2 { margin:0; font-size:17px; font-weight:600; }
+  .group { margin:12px 0 0; font-size:15px; font-weight:500; color:var(--mute); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:22px; display:flex; flex-direction:column; gap:18px; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; }
+  .between { justify-content:space-between; }
+  button, select, input { font:inherit; color:var(--fg); }
+  button { min-height:44px; padding:0 16px; border-radius:10px; border:1px solid var(--edge); background:transparent; cursor:pointer; }
+  button.main { background:var(--acc); color:var(--on-acc); border-color:var(--acc); font-weight:600; }
   button:disabled { opacity:.5; cursor:default; }
+  :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  input, select { min-height:44px; padding:0 12px; border-radius:10px; border:1px solid var(--edge); background:var(--well); width:100%; }
+  input[type=range] { padding:0; border:0; background:none; accent-color:var(--acc); }
+  input[type=color] { width:56px; padding:4px; }
+  label.f { display:flex; flex-direction:column; gap:6px; font-size:15px; color:var(--soft); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:14px; }
+  .hint { margin:0; color:var(--mute); font-size:14px; }
+  .hint a, #wstate a { color:var(--acc); }
+  /* status */
+  #dot { width:12px; height:12px; border-radius:50%; background:var(--mute); flex:none; }
+  #headline { margin:0; font-size:27px; font-weight:600; line-height:1.2; }
+  #detail { margin:4px 0 0; color:var(--soft); }
+  /* the on/off switch */
+  #pwr { display:flex; align-items:center; gap:12px; min-height:48px; padding:0; border:0; font-weight:600; }
+  #pwr .track { width:76px; height:44px; border-radius:22px; background:#3a4048; display:flex; align-items:center; padding:4px; transition:background .15s; }
+  #pwr .knob { width:36px; height:36px; border-radius:50%; background:var(--soft); transition:transform .15s; }
+  #pwr[aria-checked=true] .track { background:var(--acc); }
+  #pwr[aria-checked=true] .knob { transform:translateX(32px); background:var(--on-acc); }
+  @media (prefers-reduced-motion: reduce) { #pwr .track, #pwr .knob { transition:none; } }
+  .bri { display:flex; align-items:center; gap:14px; }
+  .bri output { font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; min-width:52px; text-align:right; }
+  /* live view: the grabber frame sits inside the LED ring (ring margin 14 + depth 22 of a 480x300 canvas) */
+  .seg { display:flex; background:var(--well); border:1px solid var(--line); border-radius:10px; padding:3px; }
+  .seg button { border:0; border-radius:8px; color:var(--soft); }
+  .seg button[aria-pressed=true] { background:var(--line); color:var(--fg); font-weight:600; }
+  .live { position:relative; width:100%; }
+  .live canvas { width:100%; display:block; background:#000; border-radius:8px; }
+  .live img { position:absolute; left:7.5%; top:12%; width:85%; height:76%; object-fit:fill; background:#000; }
+  dl.facts { margin:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:12px 20px; }
+  dl.facts dt { color:var(--mute); font-size:13px; }
+  dl.facts dd { margin:0; font-weight:500; }
+  /* collapsed sections */
+  details.sec { background:var(--card); border:1px solid var(--line); border-radius:14px; }
+  details.sec > summary { display:flex; align-items:center; gap:12px; padding:14px 22px; min-height:52px; cursor:pointer; list-style:none; }
+  details.sec > summary::-webkit-details-marker { display:none; }
+  details.sec > summary b { flex:1; font-size:17px; font-weight:600; }
+  details.sec > summary span { color:var(--mute); font-size:15px; text-align:right; }
+  details.sec > summary::after { content:""; width:9px; height:9px; border-right:2px solid var(--mute); border-bottom:2px solid var(--mute); transform:rotate(45deg); margin:-4px 2px 0 4px; flex:none; }
+  details.sec[open] > summary::after { transform:rotate(-135deg); margin-top:4px; }
+  details.sec > .body { padding:4px 22px 22px; display:flex; flex-direction:column; gap:18px; }
+  details.more { border-top:1px solid var(--line); padding-top:6px; }
+  details.more > summary { min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--soft); cursor:pointer; list-style:none; }
+  details.more > summary::-webkit-details-marker { display:none; }
+  details.more > summary::after { content:""; width:8px; height:8px; border-right:2px solid var(--mute); border-bottom:2px solid var(--mute); transform:rotate(45deg); margin:-4px 4px 0 0; flex:none; }
+  details.more[open] > summary::after { transform:rotate(-135deg); margin-top:4px; }
+  details.more > summary:hover, details.sec > summary:hover b { color:var(--fg); }
+  details.more > .body { display:flex; flex-direction:column; gap:16px; padding-top:8px; }
+  .stat { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; font-size:14px; font-variant-numeric:tabular-nums; }
+  .stat > span:nth-child(odd) { color:var(--mute); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .stale { color:var(--mute); }
+  pre#log { max-height:260px; overflow:auto; background:#000; padding:10px; border-radius:8px; font-size:12px; white-space:pre-wrap; margin:0; }
+  /* A file input is an unstyleable control, so its label is the button and the input is kept off screen. */
+  .file { display:inline-flex; align-items:center; min-height:44px; padding:0 16px; border-radius:10px; border:1px solid var(--edge); cursor:pointer; }
+  .file:focus-within { outline:2px solid var(--acc); outline-offset:2px; }
+  .file input { position:absolute; width:1px; height:1px; padding:0; min-height:0; opacity:0; }
+  .unit { display:flex; align-items:center; gap:6px; color:var(--mute); }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); max-width:calc(100% - 32px); background:#2b3037; color:var(--fg);
+           border:1px solid var(--edge); border-radius:12px; padding:10px 16px; font-size:15px; opacity:0; pointer-events:none; transition:opacity .2s; }
+  #toast.show { opacity:1; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 </style>
 </head>
 <body>
-<header><b>hdmilight-v3</b><span id="net">…</span></header>
-<div class="bar">
-  <button id="pwr" onclick="setOutput(st.out_mode===1?0:1)">…</button>
-  <button id="live" class="sec" onclick="setOutput(0)">Live</button>
-  <button id="solid" class="sec" onclick="setOutput(2, $('ovr').value)">Colour</button>
-  <input type="color" id="ovr" value="#ffffff" onchange="setOutput(2, this.value)" title="Solid colour override">
-  <label class="slider">Brightness<input type="range" id="bri" min="1" max="100" oninput="$('briv').value=this.value+' %'" onchange="setBrightness(Number(this.value))"><output id="briv">…</output></label>
-</div>
-<main>
-  <section class="wide">
-    <h2>Live</h2>
+<div class="page">
+  <h1 id="name">HDMI Light</h1>
+
+  <section class="card" aria-label="Lights">
+    <div class="row between">
+      <div>
+        <div class="row" style="gap:12px"><span id="dot" aria-hidden="true"></span><p id="headline" role="status">…</p></div>
+        <p id="detail"></p>
+      </div>
+      <button id="pwr" type="button" role="switch" aria-checked="false" aria-label="Lights" onclick="togglePower()">
+        <span id="pwrtxt">Off</span><span class="track" aria-hidden="true"><span class="knob"></span></span>
+      </button>
+    </div>
+    <div class="row" id="fix" hidden></div>
+    <label class="bri"><span class="sr">Brightness</span>
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#a3abb5" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <input type="range" id="bri" min="1" max="100" oninput="$('briv').value=this.value+'%'" onchange="setBrightness(Number(this.value))">
+      <output id="briv">…</output>
+    </label>
+  </section>
+
+  <section class="card" aria-label="Live view">
+    <div class="row between">
+      <h2>Live</h2>
+      <div class="row" style="gap:10px">
+        <input type="color" id="ovr" value="#ffffff" aria-label="Colour" hidden onchange="setOutput(2, this.value)">
+        <div class="seg" role="group" aria-label="What the lights show">
+          <button type="button" id="m_live" aria-pressed="false" onclick="setOutput(0)">Picture</button>
+          <button type="button" id="m_solid" aria-pressed="false" onclick="setOutput(2, $('ovr').value)">One colour</button>
+        </div>
+      </div>
+    </div>
     <div class="live">
       <canvas id="ring" width="480" height="300"></canvas>
-      <img id="frame" alt="grabber frame">
+      <img id="frame" alt="What the TV is showing">
     </div>
-    <div class="stat" id="stat"></div>
+    <dl class="facts" id="facts"></dl>
   </section>
 
-  <section>
-    <h2>LED layout</h2>
-    <div class="row">
-      <label>Top<input id="top" type="number" min="0" max="300"></label>
-      <label>Right<input id="right" type="number" min="0" max="300"></label>
-      <label>Bottom<input id="bottom" type="number" min="0" max="300"></label>
-      <label>Left<input id="left" type="number" min="0" max="300"></label>
-      <label>Edge depth %<input id="depth_pct" type="number" min="2" max="50"></label>
-    </div>
-    <p class="hint">Clockwise from the top-left corner. Run the self-test and watch the chase to check direction.</p>
-  </section>
+  <p class="group">Settings · changes apply at once</p>
 
-  <section>
-    <h2>Strip</h2>
-    <div class="row">
-      <label>Type<select id="led_type"><option value="0">WS2812 / WS2815</option><option value="1">SK6812 RGBW</option><option value="2">WS2811</option></select></label>
-      <label>Colour order<select id="color_order"><option value="0">GRB</option><option value="1">RGB</option><option value="2">BRG</option><option value="3">RBG</option><option value="4">GBR</option><option value="5">BGR</option></select></label>
-      <label>Data GPIO<input id="gpio" type="number" min="0" max="63"></label>
+  <details class="sec">
+    <summary><b>Picture and colour</b><span id="sum_pic"></span></summary>
+    <div class="body">
+      <div class="grid">
+        <label class="f">Colour temperature<select id="temp_preset"><option value="0">As it is</option><option value="1">Cool</option><option value="2">Neutral</option><option value="3">Warm</option><option value="4">Custom</option></select></label>
+        <label class="f">Black bars<select id="blackborder"><option value="true">Ignore them</option><option value="false">Treat as picture</option></select></label>
+        <label class="f">HDR pictures<select id="hdr_mode"><option value="0">Adjust when needed</option><option value="1">Always adjust</option><option value="2">Never adjust</option></select></label>
+      </div>
+      <details class="more"><summary>Fine tuning</summary>
+        <div class="body">
+          <div class="grid">
+            <label class="f">Custom red %<input id="temp_r" type="number" min="0" max="200"></label>
+            <label class="f">Custom green %<input id="temp_g" type="number" min="0" max="200"></label>
+            <label class="f">Custom blue %<input id="temp_b" type="number" min="0" max="200"></label>
+          </div>
+          <div class="grid">
+            <label class="f">Speed (stiffness)<input id="smooth_stiffness" type="number" min="1" max="2000"></label>
+            <label class="f">Bounce (damping)<input id="smooth_damping" type="number" min="1" max="500"></label>
+            <label class="f">Fade when the picture stops, ms<input id="no_signal_ms" type="number" min="200" max="60000"></label>
+          </div>
+          <p class="hint">Usual values are 150 and 26. Lower speed is slower; lower bounce overshoots more.</p>
+          <div class="grid">
+            <label class="f">Gamma<input id="gamma" type="number" min="0.1" max="5" step="0.05"></label>
+            <label class="f">Luminance<input id="luminance" type="number" min="0" max="3" step="0.05"></label>
+            <label class="f">Saturation<input id="saturation" type="number" min="0" max="3" step="0.05"></label>
+            <label class="f">Scale<input id="scale" type="number" min="0" max="2" step="0.05"></label>
+            <label class="f">Glow in dark scenes %<input id="backlight_pct" type="number" min="0" max="50" step="0.01"></label>
+            <label class="f">That glow is<select id="backlight_colored"><option value="true">Coloured</option><option value="false">Grey</option></select></label>
+            <label class="f">Power limit %<input id="power_limit_pct" type="number" min="1" max="100"></label>
+            <label class="f">Sampling block, px<input id="block" type="number" min="2" max="40"></label>
+          </div>
+          <p class="hint">Usual values: gamma 1.5, luminance, saturation and scale 1, glow 0.39 %.</p>
+        </div>
+      </details>
     </div>
-    <div class="row" style="margin-top:8px"><button class="sec" onclick="post('/api/selftest')">Self-test</button></div>
-    <p class="hint">Order check: set the header colour to pure red; if the strip shows green, pick RGB.</p>
-  </section>
+  </details>
 
-  <section>
-    <h2>Picture</h2>
-    <div class="row">
-      <label>HDR tone map<select id="hdr_mode"><option value="0">Auto</option><option value="1">On</option><option value="2">Off</option></select></label>
-      <label>Black borders<select id="blackborder"><option value="true">Detect</option><option value="false">Off</option></select></label>
-      <label>Grid block px<input id="block" type="number" min="2" max="40"></label>
+  <details class="sec" id="tvsec" hidden>
+    <summary><b>TV</b><span id="sum_tv"></span></summary>
+    <div class="body">
+      <label class="f">When the TV turns off<select id="cec_follow" onchange="setCec('follow', this.value)"><option value="1">Lights sleep too</option><option value="0">Lights stay on</option></select></label>
+      <div class="row">
+        <button type="button" onclick="tvPower('on')">Turn TV on</button>
+        <button type="button" onclick="tvPower('off')">Turn TV off</button>
+      </div>
+      <p class="hint">These need HDMI control (CEC) switched on in the TV's own settings.</p>
+      <details class="more"><summary>Advanced</summary>
+        <div class="body">
+          <label class="f">TV messages (CEC) are heard by<select id="cec_rx" onchange="setCec('rx', this.value)"><option value="esp32">This board's own receiver</option><option value="splitter">The HDMI splitter chip (fallback)</option></select></label>
+          <p class="hint">Use the fallback only if the board's own receiver hears nothing.</p>
+        </div>
+      </details>
     </div>
-  </section>
+  </details>
 
-  <section>
-    <h2>Smoothing</h2>
-    <div class="row">
-      <label>Stiffness<input id="smooth_stiffness" type="number" min="1" max="2000"></label>
-      <label>Damping<input id="smooth_damping" type="number" min="1" max="500"></label>
-      <label>No-signal fade ms<input id="no_signal_ms" type="number" min="200" max="60000"></label>
+  <details class="sec" id="wifisec">
+    <summary><b>Wi-Fi</b><span id="sum_wifi"></span></summary>
+    <div class="body">
+      <p class="hint" id="wstate">…</p>
+      <div class="grid">
+        <label class="f">Network<select id="ssid_sel" onchange="pickNet()"></select></label>
+        <label class="f" id="ssid_lbl" hidden>Network name<input id="ssid" type="text" autocapitalize="none" autocomplete="off" oninput="pickNet()"></label>
+        <label class="f">Password<input id="pass" type="password" autocomplete="off"></label>
+        <label class="f">Name on the network<span class="unit"><input id="hostname" type="text" maxlength="31" autocapitalize="none" autocomplete="off" oninput="hostHint()">.local</span></label>
+      </div>
+      <div class="row">
+        <button type="button" class="main" id="joinbtn" onclick="joinWifi()">Join this network</button>
+        <button type="button" id="scanbtn" onclick="scan()">Look again</button>
+      </div>
+      <p class="hint" id="wmsg"></p>
+      <p class="hint" id="whint"></p>
     </div>
-    <p class="hint">HyperHDR defaults: 150 / 26. Lower stiffness = slower, lower damping = bouncier.</p>
-  </section>
+  </details>
 
-  <section class="wide">
-    <h2>Colour</h2>
-    <div class="row">
-      <label>Gamma<input id="gamma" type="number" min="0.1" max="5" step="0.05"></label>
-      <label>Luminance<input id="luminance" type="number" min="0" max="3" step="0.05"></label>
-      <label>Saturation<input id="saturation" type="number" min="0" max="3" step="0.05"></label>
-      <label>Scale<input id="scale" type="number" min="0" max="2" step="0.05"></label>
-      <label>Backlight %<input id="backlight_pct" type="number" min="0" max="50" step="0.01"></label>
-      <label>Backlight<select id="backlight_colored"><option value="true">Coloured</option><option value="false">Grey</option></select></label>
-      <label>Power limit %<input id="power_limit_pct" type="number" min="1" max="100"></label>
-    </div>
-    <div class="row">
-      <label>Temperature<select id="temp_preset"><option value="0">Off</option><option value="1">Cold</option><option value="2">Neutral</option><option value="3">Warm</option><option value="4">Custom</option></select></label>
-      <label>Custom R %<input id="temp_r" type="number" min="0" max="200"></label>
-      <label>G %<input id="temp_g" type="number" min="0" max="200"></label>
-      <label>B %<input id="temp_b" type="number" min="0" max="200"></label>
-    </div>
-    <p class="hint">HyperHDR defaults: gamma 1.5, gains 1, backlight 0.39 %.</p>
-  </section>
+  <p class="group">Set up once</p>
 
-  <section class="wide">
-    <div class="row" style="justify-content:space-between">
-      <div class="row"><button onclick="saveCfg()">Save &amp; apply</button><button class="sec" onclick="loadCfg()">Reload</button><span id="msg"></span></div>
-      <button class="sec" onclick="if(confirm('Reboot?'))post('/api/reboot')">Reboot</button>
-      <label class="sec" style="display:inline-block">Update firmware <input type="file" id="fw" accept=".bin" onchange="uploadFw(this.files[0])"></label>
+  <details class="sec">
+    <summary><b>Light strip</b><span id="sum_strip"></span></summary>
+    <div class="body">
+      <p class="hint">How many lights are on each edge, going clockwise from the top left corner.</p>
+      <div class="grid">
+        <label class="f">Along the top<input id="top" type="number" min="0" max="300"></label>
+        <label class="f">Down the right<input id="right" type="number" min="0" max="300"></label>
+        <label class="f">Along the bottom<input id="bottom" type="number" min="0" max="300"></label>
+        <label class="f">Up the left<input id="left" type="number" min="0" max="300"></label>
+      </div>
+      <div class="row">
+        <button type="button" onclick="post('/api/selftest')">Run a test chase</button>
+        <span class="hint">A dot runs round the strip so you can check the count and direction.</span>
+      </div>
+      <details class="more"><summary>Strip type and colours</summary>
+        <div class="body">
+          <div class="grid">
+            <label class="f">Strip type<select id="led_type"><option value="0">WS2812 / WS2815</option><option value="1">SK6812 RGBW</option><option value="2">WS2811</option></select></label>
+            <label class="f">Colour order<select id="color_order"><option value="0">GRB</option><option value="1">RGB</option><option value="2">BRG</option><option value="3">RBG</option><option value="4">GBR</option><option value="5">BGR</option></select></label>
+            <label class="f">How far into the picture, %<input id="depth_pct" type="number" min="2" max="50"></label>
+            <label class="f">Data pin<input id="gpio" type="number" min="0" max="63"></label>
+          </div>
+          <p class="hint">To check the colour order, choose One colour and pick pure red. If the strip shows green, choose RGB.</p>
+        </div>
+      </details>
     </div>
-  </section>
+  </details>
 
-  <section class="wide" id="boardsec" style="display:none">
-    <h2>Board</h2>
-    <div class="stat" id="bstat"></div>
-    <div class="row" style="margin-top:10px">
-      <button onclick="tvPower('on')">TV on</button>
-      <button class="sec" onclick="tvPower('off')">TV off</button>
-      <label>LEDs when the TV is off<select id="cec_follow" style="width:auto" onchange="setCec('follow', this.value)"><option value="0">Stay on</option><option value="1">Fade out</option></select></label>
-      <button class="sec" onclick="if(confirm('Switch the capture chip off and on again?'))bpost('/api/ms2130?power=cycle')">Restart capture chip</button>
-      <button class="sec" onclick="spiId()">Flash ID over SPI</button>
-      <label class="sec" style="display:inline-block">Write capture firmware over SPI <input type="file" accept=".bin" onchange="spiWrite(this.files[0]); this.value=''"></label>
-      <span id="bmsg" class="hint"></span>
+  <details class="sec">
+    <summary><b>Maintenance</b><span id="sum_maint">Update · restart · logs</span></summary>
+    <div class="body">
+      <div class="row">
+        <label class="file">Update firmware<input type="file" id="fw" accept=".bin" onchange="uploadFw(this.files[0])"></label>
+        <button type="button" onclick="if(confirm('Restart the board?'))post('/api/reboot')">Restart the board</button>
+      </div>
+      <div class="row" id="boardfix" hidden>
+        <button type="button" onclick="if(confirm('Switch the capture chip off and on again?'))bpost('/api/ms2130?power=cycle')">Restart capture chip</button>
+        <button type="button" onclick="if(confirm('Reset the HDMI splitter and set it up again?'))bpost('/api/hdmi?restart=1')">Restart HDMI splitter</button>
+      </div>
+      <details class="more"><summary>Readings</summary>
+        <div class="body">
+          <div class="stat" id="bstat"></div>
+          <div class="stat" id="stat"></div>
+        </div>
+      </details>
+      <details class="more" id="chipsec" hidden><summary>Capture chip firmware</summary>
+        <div class="body">
+          <p class="hint">Only needed for a new board or a chip update. Reading changes nothing. Writing erases the chip first; a file that fails its checks is refused.</p>
+          <div class="row">
+            <button type="button" onclick="usbJob('read')">Read it over USB</button>
+            <a id="usbdump" href="/api/ms2130/usb/dump" download="ms2130_flash.bin" hidden>Download the copy</a>
+            <label class="file">Write over USB<input type="file" accept=".bin" onchange="usbJob('write', this.files[0]); this.value=''"></label>
+          </div>
+          <p class="hint" id="usbmsg"></p>
+          <div class="row">
+            <button type="button" onclick="spiId()">Check the chip's memory answers</button>
+            <label class="file">Write directly (blank chip)<input type="file" accept=".bin" onchange="spiWrite(this.files[0]); this.value=''"></label>
+          </div>
+          <p class="hint">The direct route switches the capture chip off while it runs.</p>
+        </div>
+      </details>
+      <details class="more"><summary>Log</summary>
+        <div class="body"><pre id="log"></pre></div>
+      </details>
     </div>
-    <p class="hint">The TV counts as off once its HDMI hot-plug has been down for half a second. "TV on" and "TV off" send CEC Image View On and Standby; CEC must be enabled on the TV. The SPI route switches the capture chip off while it runs.</p>
-  </section>
-
-  <section class="wide" id="usbsec" style="display:none">
-    <h2>Capture chip firmware (USB)</h2>
-    <div class="row">
-      <button class="sec" onclick="usbJob('read')">Read flash</button>
-      <a id="usbdump" href="/api/ms2130/usb/dump" download="ms2130_flash.bin" style="display:none;color:var(--acc)">Download the dump</a>
-      <label class="sec" style="display:inline-block">Write image <input type="file" accept=".bin" onchange="usbJob('write', this.files[0]); this.value=''"></label>
-      <span id="usbmsg" class="hint"></span>
-    </div>
-    <p class="hint">Reads or rewrites the MS2130's boot flash through its USB port (works with a blank flash too). Reading changes nothing; writing erases the flash first, and an image that fails its checksums is refused.</p>
-  </section>
-
-  <section class="wide">
-    <h2>Log</h2>
-    <pre id="log" style="max-height:260px;overflow:auto;background:#000;padding:8px;border-radius:6px;font-size:11px;white-space:pre-wrap;margin:0"></pre>
-  </section>
-
-  <section class="wide">
-    <h2>Wi-Fi</h2>
-    <p id="wstate">…</p>
-    <div class="row end">
-      <label>Network<select id="ssid_sel" onchange="pickNet()"></select></label>
-      <label id="ssid_lbl" hidden>Network name<input id="ssid" type="text" autocapitalize="none" autocomplete="off" oninput="pickNet()"></label>
-      <label>Password<input id="pass" type="password" autocomplete="off"></label>
-      <button class="sec" id="scanbtn" onclick="scan()">Rescan</button>
-    </div>
-    <div class="row end" style="margin-top:8px">
-      <label>Hostname<span class="unit"><input id="hostname" type="text" maxlength="31" autocapitalize="none" autocomplete="off" oninput="hostHint()">.local</span></label>
-      <button id="joinbtn" onclick="joinWifi()">Save &amp; join</button>
-      <span id="wmsg" class="hint" style="margin:0"></span>
-    </div>
-    <p class="hint" id="whint"></p>
-  </section>
-</main>
+  </details>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
 const fields = ['top','right','bottom','left','depth_pct','led_type','color_order','gpio','hdr_mode','blackborder','block','smooth_stiffness','smooth_damping','no_signal_ms',
   'gamma','luminance','saturation','scale','backlight_pct','backlight_colored','power_limit_pct','temp_preset'];
 const boolFields = ['blackborder','backlight_colored'];
-let cfg = null;
-async function get(u){ const r = await fetch(u); if(!r.ok) throw new Error(u+' '+r.status); return r.json(); }
-async function post(u, body, msgId='msg'){ try { const r = await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined}); const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch(e){} if(!r.ok) throw new Error(j.error||t||r.statusText); $(msgId).textContent = j.note || 'ok'; return j; } catch(e){ $(msgId).textContent = 'error: '+e.message; } }
+let cfg = null, st = {out_mode:0}, bd = null, offline = false, lastOn = 0;
 const esc = t => String(t).replace(/[&<>"']/g, ch => '&#'+ch.charCodeAt(0)+';');
-async function loadCfg(){ cfg = await get('/api/config'); for (const f of fields){ const el=$(f); if(!el) continue; el.value = String(cfg[f]); } $('gpio').disabled = !!cfg.gpio_fixed; $('gpio').title = cfg.gpio_fixed ? 'Wired on this board' : ''; $('bri').value = cfg.brightness_pct; $('briv').value = cfg.brightness_pct+' %'; ['temp_r','temp_g','temp_b'].forEach((id,i)=>$(id).value=cfg.temp_rgb[i]); $('hostname').value = cfg.hostname; fillNets(); hostHint(); $('msg').textContent='loaded'; }
-async function saveCfg(){ const b={}; for (const f of fields){ const el=$(f); if(!el) continue; b[f] = boolFields.includes(f) ? el.value==='true' : Number(el.value); } b.temp_rgb = ['temp_r','temp_g','temp_b'].map(id=>Number($(id).value)); const j = await post('/api/config', b); if (j) { cfg=j; $('msg').textContent='saved & applied'; } }
-let st = {out_mode:0};
-async function setOutput(mode, rgb){ const j = await post('/api/output', rgb ? {mode, rgb} : {mode}); if (j) { st.out_mode = j.mode; showOutput(); } }
-async function setBrightness(v){ const j = await post('/api/config', {brightness_pct:v}); if (j) { cfg = j; $('msg').textContent = 'brightness '+v+' %'; } }
-function showOutput(){ const off = st.out_mode===1; $('pwr').textContent = off ? 'Turn on' : 'Turn off'; $('pwr').className = off ? 'off' : ''; $('live').className = 'sec'+(st.out_mode===0?' on':''); $('solid').className = 'sec'+(st.out_mode===2?' on':''); }
-// ---- Wi-Fi panel. The list always holds the saved network and "Other network…"; a scan adds what is in range.
+let toastT;
+function say(t){ if (!t) return; const el=$('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(()=>el.classList.remove('show'), 3500); }
+async function get(u){ const r = await fetch(u); if(!r.ok) throw new Error(u+' '+r.status); return r.json(); }
+async function post(u, body, okText){ try { const r = await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:body?JSON.stringify(body):undefined}); const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch(e){} if(!r.ok) throw new Error(j.error||t||r.statusText); say(j.note || okText || 'Done'); return j; } catch(e){ say('That did not work: '+e.message); } }
+
+/* ---- settings: every change is sent straight away ---- */
+async function loadCfg(){ cfg = await get('/api/config'); for (const f of fields){ const el=$(f); if(el) el.value = String(cfg[f]); }
+  $('gpio').disabled = !!cfg.gpio_fixed; $('gpio').title = cfg.gpio_fixed ? 'Wired on this board' : '';
+  $('bri').value = cfg.brightness_pct; $('briv').value = cfg.brightness_pct+'%';
+  ['temp_r','temp_g','temp_b'].forEach((id,i)=>$(id).value=cfg.temp_rgb[i]); $('hostname').value = cfg.hostname;
+  $('name').textContent = 'HDMI Light · '+cfg.hostname; document.title = 'HDMI Light · '+cfg.hostname;
+  fillNets(); hostHint(); sums(); }
+let saveT;
+function saveSoon(){ clearTimeout(saveT); saveT = setTimeout(saveCfg, 250); }
+async function saveCfg(){ if (!cfg) return; const b={}; for (const f of fields){ const el=$(f); if(!el) continue; b[f] = boolFields.includes(f) ? el.value==='true' : Number(el.value); }
+  b.temp_rgb = ['temp_r','temp_g','temp_b'].map(id=>Number($(id).value)); const j = await post('/api/config', b, 'Saved'); if (j) { cfg = j; sums(); } }
+[...fields,'temp_r','temp_g','temp_b'].forEach(id => { const el=$(id); if (el) el.addEventListener('change', saveSoon); });
+function sums(){ if (!cfg) return; const temp = ['as it is','cool','neutral','warm','custom'][cfg.temp_preset] || '';
+  $('sum_pic').textContent = 'Colour '+temp;
+  $('sum_strip').textContent = (cfg.top+cfg.right+cfg.bottom+cfg.left)+' lights'; }
+
+/* ---- the switch, brightness and what the lights show ---- */
+async function setOutput(mode, rgb){ const j = await post('/api/output', rgb ? {mode, rgb} : {mode}, mode===1 ? 'Lights off' : mode===2 ? 'One colour' : 'Following the picture'); if (j) { st.out_mode = j.mode; showOutput(); showStatus(); } }
+function togglePower(){ if (st.out_mode===1) setOutput(lastOn, lastOn===2 ? $('ovr').value : undefined); else setOutput(1); }
+async function setBrightness(v){ const j = await post('/api/config', {brightness_pct:v}, 'Brightness '+v+'%'); if (j) cfg = j; }
+function showOutput(){ const on = st.out_mode!==1; if (on) lastOn = st.out_mode;
+  $('pwr').setAttribute('aria-checked', on); $('pwrtxt').textContent = on ? 'On' : 'Off';
+  $('m_live').setAttribute('aria-pressed', st.out_mode===0); $('m_solid').setAttribute('aria-pressed', st.out_mode===2); $('ovr').hidden = st.out_mode!==2; }
+
+/* ---- one sentence on what the board is doing, and what to do when it is not ---- */
+function pictureText(){ const i = bd && bd.splitter && bd.splitter.input; if (!i || !i.locked) return '';
+  const k = {4:'720p',19:'720p',16:'1080p',31:'1080p',32:'1080p',33:'1080p',34:'1080p'}[i.vic] || (i.width>=3800 ? '4K' : i.width>=2100 ? '1080p' : i.width>=1600 ? '720p' : i.width+'×'+i.height);
+  return k+' · '+i.frame_rate+' Hz'; }
+const wifiText = w => !w ? '' : w.connected ? (w.rssi>=-60 ? 'Strong' : w.rssi>=-72 ? 'OK' : 'Weak') : w.mode==='ap' ? 'Setup network' : 'Joining…';
+function showStatus(){ const s = st, b = bd, c = b && b.cec, g = b && b.splitter, pic = pictureText();
+  let head, detail = '', tone = 'var(--mute)', fix = '';
+  const btn = (text, js) => `<button type="button" class="main" onclick="${js}">${text}</button>`;
+  if (offline) { head = 'Not reachable'; detail = 'This page lost contact with the board.'; tone = 'var(--bad)'; }
+  else if (s.out_mode===1) { head = 'Off'; detail = 'The lights are switched off.'; }
+  else if (b && b.idle) { head = 'Asleep'; detail = 'TV is off. Lights return when it turns on.'; }
+  else if (s.out_mode===2) { head = 'One colour'; tone = 'var(--ok)'; }
+  else if (g && !g.found) { head = 'HDMI splitter not answering'; detail = 'The board cannot pass the picture on.'; tone = 'var(--bad)'; fix = btn('Restart it', "bpost('/api/hdmi?restart=1')"); }
+  else if (g && !g.input.cable_5v) { head = 'Nothing plugged in'; detail = 'No device on HDMI in.'; }
+  else if (b && !s.usb_connected && b.ms2130.core_power) { head = 'No picture'; detail = 'The capture chip stopped answering.'; tone = 'var(--bad)'; fix = btn('Restart it', "bpost('/api/ms2130?power=cycle')"); }
+  else if (g && !g.input.locked) { head = 'Waiting for the picture'; detail = 'A device is plugged in but not sending yet.'; }
+  else if (!b && !s.usb_connected) { head = 'No capture device'; detail = 'Nothing is plugged into the USB port.'; tone = 'var(--bad)'; }
+  else if (s.no_signal) { head = 'No picture'; detail = 'Nothing is arriving to follow.'; }
+  else { head = 'Following the picture'; tone = 'var(--ok)'; detail = [c && c.tv==='on' ? 'TV on' : '', pic].filter(Boolean).join(' · '); }
+  if ($('headline').textContent !== head) $('headline').textContent = head;
+  $('detail').textContent = detail; $('dot').style.background = tone;
+  if ($('fix').innerHTML !== fix) { $('fix').innerHTML = fix; $('fix').hidden = !fix; }
+  const asleep = b && b.idle, off = s.out_mode===1;
+  const facts = [['Picture', asleep ? 'Paused' : pic || (s.no_signal ? 'None' : s.capture_w ? 'Arriving' : 'None')]];
+  if (c) facts.push(['TV', c.tv==='on' ? 'On' : c.tv==='off' ? 'Off' : c.tv==='going off' ? 'Turning off' : 'Unknown']);
+  facts.push(['Lights', off ? 'Off' : asleep ? 'Asleep' : String(s.n_leds||0)], ['Wi-Fi', wifiText(s.wifi)]);
+  const h = facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join(''); if ($('facts').innerHTML !== h) $('facts').innerHTML = h; }
+
+/* ---- Wi-Fi. The list always holds the saved network and "Other network…"; a scan adds what is in range. ---- */
 const OTHER = '\u0000other';
 let nets = null, scanning = false, scanErr = false, scanned = false;
 const chosenSsid = () => $('ssid_sel').value === OTHER ? $('ssid').value.trim() : $('ssid_sel').value;
 function fillNets(keep){ const sel=$('ssid_sel'), saved=cfg.wifi_ssid||''; const want = keep!==undefined ? keep : saved; sel.textContent='';
   const add=(text,value,off)=>{ const o=new Option(text,value); o.disabled=!!off; sel.add(o); return o; };
-  const seen = nets||[];
+  const seen = nets||[], bars = r => r>=-60 ? 'strong' : r>=-72 ? 'OK' : 'weak';
   if (saved && !seen.some(a=>a.ssid===saved)) add(saved+' (saved'+(nets?', not in range':'')+')', saved);
-  for (const a of seen) add(a.ssid+(a.ssid===saved?' (saved)':'')+' · '+a.rssi+' dBm'+(a.open?' · open':''), a.ssid);
-  if (scanning) add('Looking for networks…','',true); else if (scanErr) add('Scan failed: press Rescan','',true); else if (nets && !nets.length) add('No networks found','',true);
+  for (const a of seen) add(a.ssid+(a.ssid===saved?' (saved)':'')+' · '+bars(a.rssi)+(a.open?' · open':''), a.ssid);
+  if (scanning) add('Looking for networks…','',true); else if (scanErr) add('Could not look: try again','',true); else if (nets && !nets.length) add('No networks found','',true);
   add('Other network…', OTHER);
   sel.value = [...sel.options].some(o=>o.value===want && !o.disabled) ? want : (saved || (seen[0] && seen[0].ssid) || OTHER);
   pickNet(); }
 function pickNet(){ const other = $('ssid_sel').value===OTHER; $('ssid_lbl').hidden = !other; const name = chosenSsid(), a = (nets||[]).find(x=>x.ssid===name);
   const p=$('pass'); p.disabled = !!(a && a.open); if (p.disabled) p.value='';
-  p.placeholder = p.disabled ? 'open network' : (name && name===cfg.wifi_ssid ? 'saved: blank keeps it' : '');
+  p.placeholder = p.disabled ? 'none needed' : (name && name===cfg.wifi_ssid ? 'saved: leave blank to keep' : '');
   $('joinbtn').disabled = !name; }
 function hostHint(){ const h=$('hostname'); h.value = h.value.toLowerCase().replace(/[^a-z0-9-]/g,''); const name = h.value || cfg.hostname;
-  $('whint').textContent = 'The board answers at http://'+name+'.local on the network it joins. If joining fails it brings its own setup network back (hdmilight-xxxx, password hdmilight).'; }
-async function scan(){ if (scanning) return; scanning = true; scanned = true; scanErr = false; $('scanbtn').disabled = true; $('scanbtn').textContent='Scanning…'; const keep = ($('ssid_sel').value===OTHER && !$('ssid').value) ? undefined : $('ssid_sel').value; fillNets(keep);
+  $('whint').textContent = 'You reach this page at http://'+name+'.local. If joining fails, the board brings back its own setup network (hdmilight-xxxx, password hdmilight).'; }
+async function scan(){ if (scanning) return; scanning = true; scanned = true; scanErr = false; $('scanbtn').disabled = true; $('scanbtn').textContent='Looking…'; const keep = ($('ssid_sel').value===OTHER && !$('ssid').value) ? undefined : $('ssid_sel').value; fillNets(keep);
   try { nets = (await get('/api/scan')).sort((a,b)=>b.rssi-a.rssi); } catch(e){ scanErr = true; }
-  scanning = false; $('scanbtn').disabled = false; $('scanbtn').textContent='Rescan'; fillNets(keep); }
+  scanning = false; $('scanbtn').disabled = false; $('scanbtn').textContent='Look again'; fillNets(keep); }
 async function joinWifi(){ const ssid = chosenSsid(), host = $('hostname').value, pass = $('pass').value; if (!ssid) return;
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) { $('wmsg').textContent='Hostname: letters, digits and hyphens, not starting or ending with a hyphen.'; return; }
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) { $('wmsg').textContent='The name can use letters, digits and hyphens, and cannot start or end with a hyphen.'; return; }
   const b = {ssid, hostname:host}; if (pass || ssid !== cfg.wifi_ssid) b.pass = pass;
   const old = cfg.hostname, onAp = st.wifi && st.wifi.mode==='ap';
-  $('wmsg').textContent = 'Saving…'; const j = await post('/api/wifi', b, 'wmsg'); if (!j) return;
+  $('wmsg').textContent = 'Saving…'; const j = await post('/api/wifi', b, 'Saved'); if (!j) { $('wmsg').textContent = ''; return; }
   cfg.wifi_ssid = j.ssid; cfg.hostname = j.hostname; $('pass').value=''; fillNets(); hostHint();
   const url = 'http://'+j.hostname+'.local/';
   if (onAp) $('wmsg').textContent = 'Saved. Joining '+j.ssid+': once it is on, this setup network goes away. Connect to '+j.ssid+' and open '+url;
   else if (j.hostname !== old && location.hostname === old+'.local') { $('wmsg').textContent = 'Saved. Rejoining '+j.ssid+' as '+j.hostname+': this page moves to '+url+' in a few seconds.'; setTimeout(()=>{ location.href = url; }, 8000); }
   else $('wmsg').textContent = 'Saved. Rejoining '+j.ssid+(j.hostname !== old ? ' as '+j.hostname : '')+'…'; }
 function showWifi(w){ const host = cfg.hostname, link = `<a href="http://${esc(host)}.local/">http://${esc(host)}.local</a>`; let h;
-  if (w.connected) h = `<span class="ok">●</span> Connected to <b>${esc(w.ssid)}</b> · ${esc(w.ip)} · ${w.rssi} dBm · ${link}`;
-  else if (w.mode==='ap') h = `<span class="bad">●</span> Not on a network. The board's own setup network <b>${esc(w.ssid)}</b> is up (${esc(w.ip)}).`+(cfg.wifi_ssid ? ` Still trying <b>${esc(cfg.wifi_ssid)}</b>.` : ' Pick a network below.');
-  else h = `<span class="bad">●</span> `+(cfg.wifi_ssid ? `Joining <b>${esc(cfg.wifi_ssid)}</b>…` : 'Not on a network.');
-  if ($('wstate').innerHTML !== h) $('wstate').innerHTML = h; }
+  if (w.connected) h = `Connected to <b>${esc(w.ssid)}</b>, signal ${wifiText(w).toLowerCase()}. This page: ${link} or ${esc(w.ip)}.`;
+  else if (w.mode==='ap') h = `Not on a network. The board's own setup network <b>${esc(w.ssid)}</b> is up.`+(cfg.wifi_ssid ? ` Still trying <b>${esc(cfg.wifi_ssid)}</b>.` : ' Pick a network below.');
+  else h = cfg.wifi_ssid ? `Joining <b>${esc(cfg.wifi_ssid)}</b>…` : 'Not on a network.';
+  if ($('wstate').innerHTML !== h) $('wstate').innerHTML = h;
+  $('sum_wifi').textContent = w.connected ? w.ssid : w.mode==='ap' ? 'Not connected' : 'Joining…'; }
 
+/* ---- live view ---- */
 function drawRing(hex, n){
   const c=$('ring'), g=c.getContext('2d'), W=c.width, H=c.height; g.fillStyle='#000'; g.fillRect(0,0,W,H);
   if(!cfg||!n) return;
@@ -252,49 +393,62 @@ function drawRing(hex, n){
   g.fillStyle='#161616'; g.fillRect(m+d, m+d, W-2*m-2*d, H-2*m-2*d);
 }
 async function tickLeds(){ try { const j = await get('/api/leds'); drawRing(j.hex, j.n); } catch(e){} setTimeout(tickLeds, 150); }
-async function tickStatus(){ try { const s = await get('/api/status'); st = s; showOutput(); if (document.activeElement !== $('ovr')) $('ovr').value = s.out_rgb;
-  const w=s.wifi; $('net').innerHTML = `<span class="${w.connected?'ok':'bad'}">${esc(w.mode.toUpperCase())} ${esc(w.ssid)} ${esc(w.ip)}${w.connected?' '+w.rssi+' dBm':''}</span>`; showWifi(w);
-  const rows = [['USB grabber', s.usb_connected?'<span class=ok>connected</span>':'<span class=bad>not found</span>'],['Capture', s.capture_w ? `${s.capture_w}×${s.capture_h} MJPEG at ${+s.capture_fps.toFixed(1)} fps (USB)` : '—'],['Frames', s.frames_total],['Decoded fps', s.fps.toFixed(1)],['Decode / pipeline', s.decode_ms.toFixed(1)+' / '+s.pipeline_ms.toFixed(1)+' ms'],['CPU core 0 / 1', s.cpu0+' % / '+s.cpu1+' %'],['HDR tone map', s.hdr_active?'on':'off'],['Black border', s.border_h<0?'unknown':`h ${s.border_h} v ${s.border_v} cells`],['Signal', s.no_signal?'<span class=bad>none</span>':'<span class=ok>ok</span>'],['LEDs / grid', `${s.n_leds} / ${s.grid_w}×${s.grid_h}`],['Firmware', s.build+' ('+s.slot+')'],['Free PSRAM / heap', (s.free_psram/1024|0)+' / '+(s.free_heap/1024|0)+' KiB'],['Uptime', (s.uptime_s/3600|0)+'h '+((s.uptime_s%3600)/60|0)+'m'],['Last restart', s.last_restart||'?']];
-  $('stat').innerHTML = rows.map(([k,v])=>`<span>${k}</span><span>${v}</span>`).join(''); } catch(e){ $('net').textContent='offline'; } setTimeout(tickStatus, 1000); }
-function tickFrame(){ const im=$('frame'); const next=()=>setTimeout(tickFrame, 400); im.onload=next; im.onerror=()=>setTimeout(tickFrame, 1500); im.src='/api/frame.jpg?t='+Date.now(); }
+function tickFrame(){ const im=$('frame');
+  im.onload=()=>{ im.style.visibility='visible'; setTimeout(tickFrame, 400); };
+  im.onerror=()=>{ im.style.visibility='hidden'; setTimeout(tickFrame, 1500); };   /* no picture: show the black panel, not a broken image */
+  im.src='/api/frame.jpg?t='+Date.now(); }
+
+/* ---- polling ---- */
+async function tickStatus(){ try { const s = await get('/api/status'); st = s; offline = false; showOutput(); if (document.activeElement !== $('ovr')) $('ovr').value = s.out_rgb;
+  showWifi(s.wifi);
+  const rows = [['Capture', s.capture_w ? `${s.capture_w}×${s.capture_h} at ${+s.capture_fps.toFixed(1)} fps` : '—'],['Frames', s.frames_total],['Decoded fps', s.fps.toFixed(1)],['Decode / pipeline', s.decode_ms.toFixed(1)+' / '+s.pipeline_ms.toFixed(1)+' ms'],['CPU core 0 / 1', s.cpu0+' % / '+s.cpu1+' %'],['HDR adjusted', s.hdr_active?'yes':'no'],['Black bars', s.border_h<0?'unknown':`h ${s.border_h} v ${s.border_v} cells`],['LEDs / grid', `${s.n_leds} / ${s.grid_w}×${s.grid_h}`],['Wi-Fi', esc(s.wifi.ssid)+' '+esc(s.wifi.ip)+(s.wifi.connected?' '+s.wifi.rssi+' dBm':'')],['Firmware', esc(s.build)+' ('+s.slot+')'],['Free PSRAM / heap', (s.free_psram/1024|0)+' / '+(s.free_heap/1024|0)+' KiB'],['Uptime', (s.uptime_s/3600|0)+'h '+((s.uptime_s%3600)/60|0)+'m'],['Last restart', esc(s.last_restart||'?')]];
+  $('stat').innerHTML = rows.map(([k,v])=>`<span>${k}</span><span>${v}</span>`).join(''); } catch(e){ offline = true; }
+  showStatus(); setTimeout(tickStatus, 1000); }
 let logPos = 0;
 async function tickLog(){ try { const r = await fetch('/api/log?since='+logPos); const t = await r.text(); const n = r.headers.get('X-Log-Next'); if (n) logPos = Number(n);
   if (t) { const el=$('log'); const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 4; el.textContent = (el.textContent + t).slice(-30000); if (stick) el.scrollTop = el.scrollHeight; } } catch(e){} setTimeout(tickLog, 1000); }
-async function uploadFw(f){ if (!f) return; if (!confirm('Upload '+f.name+' ('+f.size+' bytes) and reboot?')) return; $('msg').textContent='uploading…';
-  try { const r = await fetch('/api/update',{method:'POST',headers:{'content-type':'application/octet-stream'},body:f}); const j = await r.json(); $('msg').textContent = j.ok ? 'written to '+j.slot+', rebooting' : 'update failed'; } catch(e){ $('msg').textContent='upload error: '+e.message; } }
-/* oneboard design only: /api/board does not exist on dev kits, and both of its sections stay hidden */
+async function uploadFw(f){ if (!f) return; if (!confirm('Install '+f.name+' and restart the board?')) return; say('Uploading…');
+  try { const r = await fetch('/api/update',{method:'POST',headers:{'content-type':'application/octet-stream'},body:f}); const j = await r.json(); say(j.ok ? 'Installed. The board is restarting.' : 'The update was refused.'); } catch(e){ say('Upload did not finish: '+e.message); } }
+
+/* ---- oneboard only: /api/board does not exist on dev kits, and what depends on it stays hidden ---- */
 const yn = (v, y, n) => v ? `<span class=ok>${y}</span>` : `<span class=bad>${n}</span>`;
 async function tickBoard(){ let b; try { b = await get('/api/board'); } catch(e){ return; }
-  if ($('usbsec').style.display) { $('usbsec').style.display = ''; usbPoll(); }
-  $('boardsec').style.display = '';
+  if (!bd) { $('tvsec').hidden = false; $('boardfix').hidden = false; $('chipsec').hidden = false; usbPoll(); }
+  bd = b;
   const g=b.splitter, i=g.input, a=g.output_a_tv, o=g.output_b_ms2130, c=b.cec, m=b.ms2130;
-  const out = x => x.connected ? `<span class=ok>connected</span>${x.downscaled?', downscaled':''}${x.hdcp?', HDCP':''}` : `<span class=bad>not connected</span> (state ${x.plug_state})`;
-  const rows = [['Splitter', g.found ? `<span class=ok>running</span>, tick ${g.tick_ms} ms, ${g.i2c_errors} I2C errors` : '<span class=bad>not found on I2C</span>'],
-    ['HDMI input', !i.cable_5v ? '<span class=bad>no source</span>' : i.locked ? `<span class=ok>${i.width}x${i.height}</span>, VIC ${i.vic}${i.hdcp?', HDCP':''}` : 'source present, not locked'],
-    ['Output to TV', out(a)], ['Output to capture chip', out(o)], ['EDID shown to the source', g.edid_from_tv ? "the TV's" : 'built-in default'],
-    ['Capture chip', yn(m.core_power, 'powered', 'core off') + ', ' + yn(m.usb_streaming, 'streaming', 'not streaming')],
-    ['TV', `${c.tv === 'on' ? '<span class=ok>on</span>' : c.tv === 'off' ? '<span class=bad>off</span>' : c.tv}${c.frames ? `, ${c.frames} CEC frames heard, last ${c.last_frame}` : ''}`]];
+  const out = x => x.connected ? `<span class=ok>connected</span>${x.downscaled?', downscaled':''}${x.hdcp?', HDCP':''}` : `not connected (state ${x.plug_state})`;
+  const rows = [['HDMI splitter', !g.found ? '<span class=bad>not answering</span>'
+      : b.idle ? `<span class=ok>running</span>, low power: only the TV's hot-plug is watched`
+      : `<span class=ok>running</span>, tick ${g.tick_ms} ms, ${g.i2c_errors} I2C errors`],
+    ['HDMI in', !i.cable_5v ? 'nothing plugged in' : i.locked ? `<span class=ok>${i.width}x${i.height}</span>, VIC ${i.vic}${i.hdcp?', HDCP':''}` : 'device present, not locked'],
+    ['Output to TV', out(a)], ['Output to capture chip', out(o)], ['EDID shown to the source', g.edid_from_tv ? "the TV's" : 'built-in'],
+    ['Capture chip', (m.core_power ? '<span class=ok>powered</span>' : b.idle ? 'off while asleep' : '<span class=bad>off</span>') + ', ' + (m.usb_streaming ? '<span class=ok>streaming</span>' : 'not streaming')],
+    ['TV', `${c.tv}${c.frames ? `, ${c.frames} CEC frames heard, last ${esc(c.last_frame)}` : ''}`],
+    ['CEC receiver', c.rx === 'esp32' ? `the board's own${c.rx_paused ? ', <span class=bad>paused: the pin is chattering</span>' : ''}${c.rx_errors ? `, ${c.rx_errors} frames dropped half-way` : ''}${c.last_tx ? `; last frame sent: ${esc(c.last_tx)}` : ''}` : 'the splitter chip, the fallback (broadcasts only, deaf while asleep)']];
+  if (b.idle) for (let n = 1; n < 5; n++) rows[n][1] += ' <span class=stale>(last reading)</span>';
   $('bstat').innerHTML = rows.map(([k,v])=>`<span>${k}</span><span>${v}</span>`).join('');
   if (document.activeElement !== $('cec_follow')) $('cec_follow').value = c.follow ? '1' : '0';
-  setTimeout(tickBoard, 2000); }
-async function bpost(u, body){ $('bmsg').textContent = '…'; try { const r = await fetch(u, {method:'POST', headers:{'content-type':'application/octet-stream'}, body}); const j = await r.json().catch(()=>({})); $('bmsg').textContent = j.message || j.error || (r.ok ? 'ok' : 'failed: '+r.status); return j; } catch(e){ $('bmsg').textContent = 'error: '+e.message; } }
+  if (document.activeElement !== $('cec_rx') && c.rx) $('cec_rx').value = c.rx;
+  $('sum_tv').textContent = c.follow ? 'Lights sleep with the TV' : 'Lights stay on';
+  showStatus(); setTimeout(tickBoard, 2000); }
+async function bpost(u, body){ say('Working…'); try { const r = await fetch(u, {method:'POST', headers:{'content-type':'application/octet-stream'}, body}); const j = await r.json().catch(()=>({})); say(j.message || j.error || (r.ok ? 'Done' : 'That did not work ('+r.status+')')); return j; } catch(e){ say('That did not work: '+e.message); } }
 function setCec(k, v){ bpost('/api/cec?'+k+'='+v); }
 function tvPower(v){ bpost('/api/cec?tv='+v); }
-async function spiId(){ $('bmsg').textContent = '…'; try { const j = await get('/api/ms2130/flash?id=1'); $('bmsg').textContent = j.ok ? 'flash answers: JEDEC id '+j.jedec : (j.error||'no answer')+' (id '+j.jedec+')'; } catch(e){ $('bmsg').textContent = 'error: '+e.message; } }
-function spiWrite(f){ if (f && confirm('Erase the capture chip\'s flash and write '+f.name+' ('+f.size+' bytes) over SPI?')) bpost('/api/ms2130/flash', f); }
-/* capture chip flash over USB: a background job on the board, polled while it runs */
+async function spiId(){ try { const j = await get('/api/ms2130/flash?id=1'); say(j.ok ? 'It answers (id '+j.jedec+').' : 'No answer (id '+j.jedec+').'); } catch(e){ say('That did not work: '+e.message); } }
+function spiWrite(f){ if (f && confirm('Erase the capture chip and write '+f.name+' ('+f.size+' bytes) directly?')) bpost('/api/ms2130/flash', f); }
+/* capture chip firmware over USB: a background job on the board, polled while it runs */
 async function usbPoll(){ let j; try { j = await get('/api/ms2130/usb'); } catch(e){ return; }
-  $('usbdump').style.display = j.have_dump ? '' : 'none';
-  $('usbmsg').textContent = j.state === 'running' ? `${j.stage} ${j.pct} %` : j.state === 'idle' ? '' : (j.state === 'failed' ? 'failed: ' : '') + j.message + (j.device ? ' ['+j.device+']' : '');
+  $('usbdump').hidden = !j.have_dump;
+  $('usbmsg').textContent = j.state === 'running' ? `${j.stage} ${j.pct} %` : j.state === 'idle' ? '' : (j.state === 'failed' ? 'Did not work: ' : '') + j.message + (j.device ? ' ['+j.device+']' : '');
   if (j.state === 'running') setTimeout(usbPoll, 700); }
-async function usbJob(op, f){ if (op === 'write' && (!f || !confirm('Erase the capture chip\'s flash and write '+f.name+' ('+f.size+' bytes) over USB?'))) return;
-  $('usbmsg').textContent = 'starting…';
+async function usbJob(op, f){ if (op === 'write' && (!f || !confirm('Erase the capture chip and write '+f.name+' ('+f.size+' bytes) over USB?'))) return;
+  $('usbmsg').textContent = 'Starting…';
   try { const r = await fetch('/api/ms2130/usb?op='+op, {method:'POST', headers:{'content-type':'application/octet-stream'}, body: f}); const j = await r.json().catch(()=>({}));
-    if (!r.ok) { $('usbmsg').textContent = j.error || ('failed: '+r.status); return; } } catch(e){ $('usbmsg').textContent = 'error: '+e.message; return; }
+    if (!r.ok) { $('usbmsg').textContent = j.error || ('Did not work: '+r.status); return; } } catch(e){ $('usbmsg').textContent = 'Did not work: '+e.message; return; }
   usbPoll(); }
 loadCfg().then(()=>{ tickLeds(); tickStatus(); tickFrame(); tickLog(); tickBoard();
-  // look for networks once the Wi-Fi panel is on screen (a scan holds the board's web server for a few seconds)
-  new IntersectionObserver((e,o)=>{ if (e.some(x=>x.isIntersecting)) { o.disconnect(); if (!scanned) scan(); } }).observe($('ssid_sel')); });
+  // look for networks the first time the Wi-Fi section is opened (a scan holds the board's web server for a few seconds)
+  $('wifisec').addEventListener('toggle', () => { if ($('wifisec').open && !scanned) scan(); }); });
 </script>
 </body>
 </html>

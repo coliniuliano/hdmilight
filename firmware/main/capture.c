@@ -13,6 +13,7 @@
  * inside the JPEG; firmware/patches/usb_host_uvc sizes each URB to the negotiated
  * payload and treats a full URB as a boundary too. urb_size is therefore left 0. */
 #include "capture.h"
+#include "board.h"
 #include "sdkconfig.h"
 #include "esp_log.h"
 #include "esp_err.h"
@@ -132,6 +133,9 @@ static void drain_queue(void)
 static void stream_task(void *arg)
 {
     while (1) {
+        /* The board is idle (the TV is off and the LEDs follow it): the grabber has no core power, so
+         * there is nothing to open. Retrying would spend a 5 s timeout every few seconds for nothing. */
+        while (hl_board_leds_blank()) vTaskDelay(pdMS_TO_TICKS(200));
         ESP_LOGI(TAG, "opening UVC stream %ux%u MJPEG @%d...", s_cfg.vs_format.h_res, s_cfg.vs_format.v_res, CONFIG_HL_CAPTURE_FPS);
         s_gone = false;
         esp_err_t err = uvc_host_stream_open(&s_cfg, pdMS_TO_TICKS(5000), &s_stream);
