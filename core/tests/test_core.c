@@ -309,6 +309,107 @@ static void test_pipeline_edge_only(void)
     hl_pipeline_free(&full); hl_pipeline_free(&edge);
 }
 
+/* Black borders: subtitles sitting in a letterbox bar must not collapse it, a real aspect change
+ * must be picked up within a few frames, and ordinary pictures must not grow a bar. */
+#define BB_W 640
+#define BB_H 480
+
+static void bb_frame(uint8_t *rgb, int bar, int pillar, int cap_pct, bool cap_top, bool straddle, int dark_rows)
+{
+    memset(rgb, 0, (size_t)BB_W * BB_H * 3);
+    for (int y = bar; y < BB_H - bar; y++)
+        for (int x = pillar; x < BB_W - pillar; x++) {
+            uint8_t *c = rgb + ((size_t)y * BB_W + x) * 3;
+            const bool dark = (y - bar) < dark_rows;
+            c[0] = dark ? 0 : 40; c[1] = dark ? 0 : 90; c[2] = dark ? 0 : 130;
+        }
+    /* A band of white text. Players put subtitles either wholly inside the bar or, more often,
+     * straddling its edge, so the text runs right up to where the picture starts. */
+    if (cap_pct) {
+        const int w = BB_W * cap_pct / 100, x0 = (BB_W - w) / 2;
+        const int tall = straddle ? 55 : 22;
+        const int y0 = cap_top ? (straddle ? bar - 35 : 12)
+                               : (straddle ? BB_H - bar - 20 : BB_H - bar + 12);
+        for (int y = y0; y < y0 + tall; y++)
+            for (int x = x0; x < x0 + w; x++) {
+                if ((x / 5) % 4 == 0) continue;
+                uint8_t *c = rgb + ((size_t)y * BB_W + x) * 3;
+                c[0] = c[1] = c[2] = 255;
+            }
+    }
+}
+
+static int bb_run(hl_pipeline *p, uint8_t *rgb, int frames, int bar, int pillar, int cap_pct,
+                  bool cap_top, bool straddle, int dark_rows, int *settle)
+{
+    int first = -1;
+    const int h0 = p->bb.current.horizontalSize, v0 = p->bb.current.verticalSize;
+    for (int f = 0; f < frames; f++) {
+        bb_frame(rgb, bar, pillar, cap_pct, cap_top, straddle, dark_rows);
+        hl_pipeline_frame_rgb8(p, rgb, BB_W, BB_H, BB_W * 3, (int64_t)f * 33);
+        if (first < 0 && (p->bb.current.horizontalSize != h0 || p->bb.current.verticalSize != v0)) first = f;
+    }
+    if (settle) *settle = first;
+    return p->bb.current.horizontalSize;
+}
+
+static void test_blackborder(void)
+{
+    static uint8_t rgb[BB_W * BB_H * 3];
+    hl_led leds[128];
+    const int n = hl_zones_layout_classic(leds, 128, 30, 17, 30, 17, 0.08f);
+    hl_pipeline_cfg cfg; hl_pipeline_cfg_default(&cfg);
+    cfg.block = 8; cfg.blackborder = true; cfg.hdr_mode = HL_HDR_OFF; cfg.edge_only = true;
+    hl_model m; hl_model_default(&m);
+    const int BAR = 57;                 /* 12% bars, as 2.35:1 in 16:9 */
+    const int want = BAR / cfg.block + 1;  /* grid cells, plus the one-cell blur margin */
+
+    /* A plain letterbox, then the same with subtitles of several widths in the bottom bar, then
+     * subtitles in the top bar, then both. The bar must not move. */
+    const struct { int pct; bool top; bool straddle; const char *what; } caps[] = {
+        { 0, false, false, "no caption" },
+        { 24, false, false, "subtitle inside the bar" },
+        { 24, false, true,  "subtitle straddling the bar edge" },
+        { 75, false, true,  "wide subtitle straddling the bar edge" },
+        { 98, false, false, "edge-to-edge text" },
+        { 24, true,  true,  "top caption straddling the bar edge" },
+    };
+    for (unsigned i = 0; i < sizeof caps / sizeof caps[0]; i++) {
+        hl_pipeline p;
+        CHECK(hl_pipeline_init(&p, &cfg, &m, leds, n, BB_W, BB_H) == 0, "bb init");
+        bb_run(&p, rgb, 60, BAR, 0, 0, false, false, 0, NULL);
+        const int h = bb_run(&p, rgb, 90, BAR, 0, caps[i].pct, caps[i].top, caps[i].straddle, 0, NULL);
+        CHECK(h == want, "letterbox + %s: border %d cells, want %d", caps[i].what, h, want);
+        hl_pipeline_free(&p);
+    }
+
+    /* A real aspect change is applied within a few frames, in both directions. */
+    {
+        hl_pipeline p; int settle = -1;
+        CHECK(hl_pipeline_init(&p, &cfg, &m, leds, n, BB_W, BB_H) == 0, "bb init");
+        bb_run(&p, rgb, 60, BAR, 0, 24, false, true, 0, NULL);
+        const int h = bb_run(&p, rgb, 60, 0, 0, 0, false, false, 0, &settle);
+        CHECK(h == 0 && settle >= 0 && settle <= 5, "letterbox -> full screen: %d cells after %d frames", h, settle);
+        settle = -1;
+        const int h2 = bb_run(&p, rgb, 60, BAR, 0, 0, false, false, 0, &settle);
+        CHECK(h2 == want && settle >= 0 && settle <= 5, "full screen -> letterbox: %d cells after %d frames", h2, settle);
+        hl_pipeline_free(&p);
+    }
+
+    /* Pillarbox, and pictures that must not grow a bar. */
+    {
+        hl_pipeline p;
+        CHECK(hl_pipeline_init(&p, &cfg, &m, leds, n, BB_W, BB_H) == 0, "bb init");
+        bb_run(&p, rgb, 60, 0, 80, 0, false, false, 0, NULL);
+        CHECK(p.bb.current.horizontalSize == 0 && p.bb.current.verticalSize == 80 / cfg.block + 1,
+              "pillarbox: h %d v %d", p.bb.current.horizontalSize, p.bb.current.verticalSize);
+        /* black across the top of a full-screen picture is not a bar: the bottom edge says so */
+        const int h = bb_run(&p, rgb, 90, 0, 0, 0, false, false, 110, NULL);
+        CHECK(h == 0, "black top of a full-screen picture: border %d", h);
+        hl_pipeline_free(&p);
+    }
+}
+
 static void test_output(void)
 {
     hl_output_cfg c; hl_output_cfg_default(&c);
@@ -357,6 +458,7 @@ int main(void)
     test_pipeline();
     test_pipeline_yuv420p4();
     test_pipeline_edge_only();
+    test_blackborder();
     test_output();
     if (fails) { printf("%d FAILURES\n", fails); return 1; }
     printf("all core tests passed\n");

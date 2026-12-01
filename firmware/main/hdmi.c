@@ -311,6 +311,43 @@ size_t hl_hdmi_get_edid(int which, uint8_t *out)
     return 256;
 }
 
+/* ---- bench: is a bus line shorted? --------------------------------------------------------------------
+ * A solder bridge between SCL or SDA and a neighbouring pin looks exactly like a missing chip to the scan:
+ * nothing answers either way. What tells them apart is the line itself. The board pulls both lines up through
+ * 4.7k, so a healthy line reads high whatever the ESP32's own weak pulls are set to, and it must not move when
+ * the reset line next to it is driven. The splitter task is parked meanwhile, because it drives the same reset
+ * line, and it sets the chip up again afterwards. */
+static volatile bool s_hold, s_parked;
+static int high_pct(int pin)
+{
+    int high = 0;
+    for (int i = 0; i < 2000; i++) { high += gpio_get_level(pin); esp_rom_delay_us(50); }
+    return high / 20;
+}
+static void pull_test(const char *name, int pin)
+{
+    gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY); esp_rom_delay_us(2000); const int down = high_pct(pin);
+    gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY);   esp_rom_delay_us(2000); const int up = high_pct(pin);
+    gpio_set_pull_mode(pin, GPIO_FLOATING);
+    printf("  %s reads high %d %% of the time pulled down, %d %% pulled up\n", name, down, up);
+}
+void hl_hdmi_bench_lines(void)
+{
+    if (!s_bus) { printf("the I2C bus is not up yet\n"); return; }
+    s_hold = true; s_restart = true;
+    for (int i = 0; i < 20 && !s_parked; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!s_parked) printf("(the splitter task is still busy with the chip: readings may be disturbed)\n");
+    for (int reset = 0; reset < 2; reset++) {
+        gpio_set_level(ONEBOARD_PIN_GSV_RESETB, reset);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        printf("reset line driven %s:\n", reset ? "high" : "low");
+        pull_test("SDA", ONEBOARD_PIN_GSV_SDA);
+        pull_test("SCL", ONEBOARD_PIN_GSV_SCL);
+    }
+    printf("healthy: 100 %% everywhere. A line that follows the reset line is bridged to it; one that follows the pulls is open.\n");
+    s_hold = false;
+}
+
 /* ---- for the serial console: poke at the bus while the SDK runs (the I2C driver serialises access) ---------- */
 int hl_hdmi_i2c_scan(char *out, size_t len)
 {
@@ -366,18 +403,23 @@ int hl_hdmi_tv_off_ms(void)
     const int64_t t = s_tv_low_since;
     return t < 0 ? -1 : t == 0 ? 0 : (int)(esp_timer_get_time() / 1000 - t);
 }
-static void tv_hotplug_track(void)
+/* Reads the TV output's hot-plug and updates how long it has been low. Returns -1 if the chip did not
+ * answer, else the bit. This is the one thing still polled while the board is idle. */
+static int tv_hotplug_track(void)
 {
     uint8_t hpd = 0;
-    if (gsv_read_bits(GSV_PAGE(0x60), 0xc5, 0x10, 4, &hpd) != 0) return;       /* the driver's own hot-plug bit */
+    if (gsv_read_bits(GSV_PAGE(0x60), 0xc5, 0x10, 4, &hpd) != 0) return -1;    /* the driver's own hot-plug bit */
     if (hpd) s_tv_low_since = 0;
     else if (s_tv_low_since <= 0) s_tv_low_since = esp_timer_get_time() / 1000;
+    return hpd ? 1 : 0;
 }
 
 /* ---- the task ------------------------------------------------------------------------------------------ */
+#define IDLE_POLL_MS 200     /* how often the TV's hot-plug is read while the board is idle */
 static void status_led(bool found, bool locked)
 {
-    /* solid = picture locked; slow blink = running, no picture; fast blink = splitter not found */
+    /* solid = picture locked; slow blink = running, no picture; fast blink = splitter not found; dark while idle */
+    if (hl_board_idle()) { gpio_set_level(ONEBOARD_PIN_STATUS_LED, 0); return; }
     int64_t ms = esp_timer_get_time() / 1000;
     gpio_set_level(ONEBOARD_PIN_STATUS_LED, locked ? 1 : found ? (ms / 500) & 1 : (ms / 100) & 1);
 }
@@ -387,7 +429,7 @@ static void hdmi_task(void *arg)
     const i2c_master_bus_config_t bus = {
         .i2c_port = -1, .sda_io_num = ONEBOARD_PIN_GSV_SDA, .scl_io_num = ONEBOARD_PIN_GSV_SCL,
         .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
-        .flags = { .enable_internal_pullup = false },          /* R33/R34 on the board */
+        .flags = { .enable_internal_pullup = false },          /* the board has its own, 4.7k */
     };
     const i2c_device_config_t dev = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = GSV_ADDR7, .scl_speed_hz = CONFIG_HL_ONEBOARD_I2C_HZ };
     if (i2c_new_master_bus(&bus, &s_bus) != ESP_OK || i2c_master_bus_add_device(s_bus, &dev, &s_dev) != ESP_OK) {
@@ -398,9 +440,12 @@ static void hdmi_task(void *arg)
 
     while (1) {
         s_tv_low_since = -1;                      /* unknown until the splitter runs again */
-        while (!find_chip()) {
+        for (;;) {
+            while (s_hold) { s_parked = true; vTaskDelay(pdMS_TO_TICKS(50)); }      /* the bench has the reset line */
+            s_parked = false;
+            if (find_chip()) break;
             snapshot(false, 0);
-            for (int i = 0; i < 30; i++) { status_led(false, false); vTaskDelay(pdMS_TO_TICKS(100)); }
+            for (int i = 0; i < 30 && !s_hold; i++) { status_led(false, false); vTaskDelay(pdMS_TO_TICKS(100)); }
         }
         /* start the SDK from scratch (also after the chip was lost: its port list is global) */
         g_gsv_port_list = g_gsv_port_tail = NULL; g_chip_state[0] = g_chip_state[1] = NULL;
@@ -424,9 +469,26 @@ static void hdmi_task(void *arg)
 
         hist("splitter started");
         TickType_t last = xTaskGetTickCount();
-        bool was_locked = false, was_5v = false, was_enc = false, captured = false;
+        bool was_locked = false, was_5v = false, was_enc = false, captured = false, was_idle = false;
         int64_t unlocked_since = 0; uint32_t hdcp_restarts = 0;
         while (1) {
+            /* Low power. The TV is off and the LEDs follow it, so the SDK tick is pure waste: it retrains
+             * the Rx several times a second against a source nothing is watching, which is also what fills
+             * the log. Poll the one register that says the TV is back and leave the chip alone until then.
+             * Coming back out restarts the splitter, because the SDK's state machine has been standing
+             * still and should not be resumed half way. */
+            if (hl_board_idle()) {
+                if (s_restart) { ESP_LOGW(TAG, "splitter restart asked for while idle"); break; }
+                if (tv_hotplug_track() < 0) { ESP_LOGW(TAG, "the splitter stopped answering while idle: starting over"); break; }
+                was_idle = true;
+                status_led(true, false);
+                vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
+                continue;
+            }
+            /* Out of low power, whatever ended it -- the TV's hot-plug came back, or the LEDs were set to
+             * ignore the TV. The state machine has been standing still, so set the chip up again rather
+             * than picking the tick back up half way. */
+            if (was_idle) { ESP_LOGI(TAG, "out of low power: setting the splitter up again"); break; }
             int64_t t0 = esp_timer_get_time();
             s_tick_errs = 0;
             edid_follow_tv();

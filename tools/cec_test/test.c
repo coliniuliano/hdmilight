@@ -101,6 +101,22 @@ int main(void)
     expect("end-of-message is 0 on the first block and 1 on the last", segs[9].low_us == 1500 && segs[19].low_us == 600);
     expect("the sender leaves both acknowledge bits as 1", segs[10].low_us == 600 && segs[20].low_us == 600);
     expect("cec_tx_matches", cec_tx_matches(&(cec_frame){ { 0xe0, 0x8f }, 2, 3 }, ask, 2) && !cec_tx_matches(&(cec_frame){ { 0xe0, 0x8e }, 2, 3 }, ask, 2));
+    /* what the board's own receiver says about a frame it sent (played back through the decoder, as on the bus) */
+    {
+        static const uint8_t on[2] = { 0x40, 0x04 }, bc[2] = { 0x4f, 0x36 };
+        cec_rx r2; cec_frame h; int64_t t2 = 0; opts o = NOMINAL;
+        cec_rx_init(&r2); o.ack = 1; play(&r2, on, 2, o, &t2, &h, CEC_ADDR_NONE, NULL);
+        expect("sent to the TV and every block acknowledged: acknowledged", cec_tx_judge(&h, on, 2) == CEC_TX_ACKED);
+        o.ack = 0; t2 += 50000; play(&r2, on, 2, o, &t2, &h, CEC_ADDR_NONE, NULL);
+        expect("sent to the TV with nobody answering: not acknowledged", cec_tx_judge(&h, on, 2) == CEC_TX_NOT_ACKED);
+        expect("only the first block acknowledged: not acknowledged", cec_tx_judge(&(cec_frame){ { 0x40, 0x04 }, 2, 1 }, on, 2) == CEC_TX_NOT_ACKED);
+        t2 += 50000; play(&r2, bc, 2, o, &t2, &h, CEC_ADDR_NONE, NULL);
+        expect("a broadcast left alone: nobody objected", cec_tx_judge(&h, bc, 2) == CEC_TX_BROADCAST_OK);
+        o.ack = 1; t2 += 50000; play(&r2, bc, 2, o, &t2, &h, CEC_ADDR_NONE, NULL);
+        expect("a broadcast with an acknowledge bit pulled low: rejected", cec_tx_judge(&h, bc, 2) == CEC_TX_BROADCAST_REJECTED);
+        expect("something else on the bus than was sent: garbled", cec_tx_judge(&(cec_frame){ { 0x40, 0x36 }, 2, 3 }, on, 2) == CEC_TX_GARBLED);
+        expect("nothing decoded: not heard back", cec_tx_judge(NULL, on, 2) == CEC_TX_UNHEARD);
+    }
 
     /* what the traffic means */
     cec_policy p; cec_frame r; bool ch;

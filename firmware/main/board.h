@@ -13,5 +13,7 @@ void      hl_board_init(void);                 /* first thing in app_main: every
 void      hl_board_start(void);                /* start the splitter task; call once logging and NVS are up */
 esp_err_t hl_board_register_http(void *httpd); /* /api/board, /api/edid, /api/cec, /api/ms2130, /api/ms2130/flash */
 bool      hl_board_leds_blank(void);           /* the TV is known to be in standby and the LEDs are set to follow it */
+bool      hl_board_capture_powered(void);      /* false = we switched the capture chip off, so its absence is not a fault */
+void      hl_board_set_idle(bool idle);        /* nothing left to do: capture chip and status LED off (the splitter stays up) */
 bool      hl_board_console(int argc, char **argv);   /* serial console commands of this board; false = not one of them */
 void      hl_board_console_help(void);

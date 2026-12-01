@@ -66,6 +66,12 @@ enum { CEC_CHK_NONE = 0, CEC_CHK_ARB = 1 /* a low here means another initiator w
 int cec_tx_build(const uint8_t *data, int len, cec_seg *segs);
 /* did the bus carry exactly what was sent (as the receiver heard it)? */
 bool cec_tx_matches(const cec_frame *heard, const uint8_t *sent, int len);
+/* What this board's own receiver made of a frame it sent (heard = NULL: it decoded nothing).
+ * A directed frame is delivered when every block's acknowledge bit was pulled low. A broadcast is the other way
+ * round: nobody answers, and a low acknowledge bit is a receiver rejecting it. */
+typedef enum { CEC_TX_UNHEARD = 0, CEC_TX_GARBLED, CEC_TX_NOT_ACKED, CEC_TX_ACKED, CEC_TX_BROADCAST_OK, CEC_TX_BROADCAST_REJECTED } cec_tx_result;
+cec_tx_result cec_tx_judge(const cec_frame *heard, const uint8_t *sent, int len);
+const char *cec_tx_result_name(cec_tx_result r);
 
 /* ---- what the traffic means ---- */
 typedef enum { CEC_TV_UNKNOWN = 0, CEC_TV_ON, CEC_TV_STANDBY } cec_tv_state;

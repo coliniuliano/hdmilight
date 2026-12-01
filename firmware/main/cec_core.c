@@ -77,6 +77,27 @@ bool cec_tx_matches(const cec_frame *heard, const uint8_t *sent, int len)
     return heard->len == len && memcmp(heard->data, sent, (size_t)len) == 0;
 }
 
+cec_tx_result cec_tx_judge(const cec_frame *heard, const uint8_t *sent, int len)
+{
+    if (!heard) return CEC_TX_UNHEARD;
+    if (!cec_tx_matches(heard, sent, len)) return CEC_TX_GARBLED;
+    const uint16_t all = (uint16_t)((1u << len) - 1);
+    if ((sent[0] & 0x0f) == CEC_ADDR_NONE) return (heard->acked & all) ? CEC_TX_BROADCAST_REJECTED : CEC_TX_BROADCAST_OK;
+    return (heard->acked & all) == all ? CEC_TX_ACKED : CEC_TX_NOT_ACKED;
+}
+
+const char *cec_tx_result_name(cec_tx_result r)
+{
+    switch (r) {
+    case CEC_TX_GARBLED:            return "garbled on the bus";
+    case CEC_TX_NOT_ACKED:          return "not acknowledged";
+    case CEC_TX_ACKED:              return "acknowledged";
+    case CEC_TX_BROADCAST_OK:       return "broadcast, nobody objected";
+    case CEC_TX_BROADCAST_REJECTED: return "broadcast, rejected";
+    default:                        return "not heard back";
+    }
+}
+
 /* ---- policy -------------------------------------------------------------------------------------------- */
 enum {
     OP_FEATURE_ABORT = 0x00, OP_IMAGE_VIEW_ON = 0x04, OP_TEXT_VIEW_ON = 0x0d, OP_SET_MENU_LANGUAGE = 0x32, OP_STANDBY = 0x36,

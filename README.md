@@ -22,7 +22,9 @@ flowchart LR
 - A **capture chip** (MS2130) turns that copy into a USB video stream, the way a cheap capture stick does.
 - An **ESP32-S31** decodes it 30 times a second and drives the strip. `core/` is
   [HyperHDR](https://github.com/awawa-dev/HyperHDR)'s colour pipeline recompiled for a microcontroller — the same
-  HDR tone mapping, black-bar detection and smoothing, rewritten in portable C (MIT, `core/LICENSE.HyperHDR`).
+  HDR tone mapping and smoothing, rewritten in portable C (MIT, `core/LICENSE.HyperHDR`). Black-bar detection
+  started from HyperHDR's too and was rewritten, because the original did not cope with captions: a subtitle
+  inside a letterbox bar made it lose the bar.
 
 All three sit on one 78 × 60 mm board. You set it up from a web page it serves, and it appears in Home Assistant
 as a light. The LEDs never depend on your network: unplug the router and they keep following the picture.
@@ -53,12 +55,15 @@ The capture chip's own flash arrives blank and is written once over the same cab
 slots, and roll back on their own if the new image cannot reach the network.
 
 **Set it up**: the board puts up its own Wi-Fi network, `hdmilight-xxxx`, password `hdmilight`, with a page at
-`http://192.168.4.1`. Pick your network and a name and it answers at `http://<name>.local/` from then on — live
-view, strip layout, brightness, colour, HDR, logs, self-test and updates, all also under `/api/`. There is no
-password on that page, so keep the board on a network you trust.
+`http://192.168.4.1`. Pick your network and a name and it answers at `http://<name>.local/` from then on. The page
+opens on what the board is doing in one line, the on/off switch and brightness, then the live view; settings
+below apply as you change them, and the strip layout, updates, restarts and logs sit under "Set up once".
+Everything is also under `/api/`. There is no password on that page, so keep the board on a network you trust.
 
 The LEDs fade out shortly after the TV goes to standby and come back when it wakes (the page has TV on/off
-buttons over CEC), and two seconds after the picture stops.
+buttons over CEC), and two seconds after the picture stops. While the TV is off the board sleeps: the capture
+chip is switched off and only the TV's hot-plug is watched. CEC is heard by the ESP32 directly, or by the
+splitter's own CEC receiver if you choose that on the page (TV, Advanced).
 
 ## What is in here
 
