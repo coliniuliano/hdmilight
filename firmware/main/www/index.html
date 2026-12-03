@@ -173,12 +173,6 @@
         <button type="button" onclick="tvPower('off')">Turn TV off</button>
       </div>
       <p class="hint">These need HDMI control (CEC) switched on in the TV's own settings.</p>
-      <details class="more"><summary>Advanced</summary>
-        <div class="body">
-          <label class="f">TV messages (CEC) are heard by<select id="cec_rx" onchange="setCec('rx', this.value)"><option value="esp32">This board's own receiver</option><option value="splitter">The HDMI splitter chip (fallback)</option></select></label>
-          <p class="hint">Use the fallback only if the board's own receiver hears nothing.</p>
-        </div>
-      </details>
     </div>
   </details>
 
@@ -424,11 +418,10 @@ async function tickBoard(){ let b; try { b = await get('/api/board'); } catch(e)
     ['Output to TV', out(a)], ['Output to capture chip', out(o)], ['EDID shown to the source', g.edid_from_tv ? "the TV's" : 'built-in'],
     ['Capture chip', (m.core_power ? '<span class=ok>powered</span>' : b.idle ? 'off while asleep' : '<span class=bad>off</span>') + ', ' + (m.usb_streaming ? '<span class=ok>streaming</span>' : 'not streaming')],
     ['TV', `${c.tv}${c.frames ? `, ${c.frames} CEC frames heard, last ${esc(c.last_frame)}` : ''}`],
-    ['CEC receiver', c.rx === 'esp32' ? `the board's own${c.rx_paused ? ', <span class=bad>paused: the pin is chattering</span>' : ''}${c.rx_errors ? `, ${c.rx_errors} frames dropped half-way` : ''}${c.last_tx ? `; last frame sent: ${esc(c.last_tx)}` : ''}` : 'the splitter chip, the fallback (broadcasts only, deaf while asleep)']];
+    ['CEC receiver', `${c.rx_paused ? '<span class=bad>paused: the pin is chattering</span>' : 'listening'}${c.rx_errors ? `, ${c.rx_errors} frames dropped half-way` : ''}${c.last_tx ? `; last frame sent: ${esc(c.last_tx)}` : ''}`]];
   if (b.idle) for (let n = 1; n < 5; n++) rows[n][1] += ' <span class=stale>(last reading)</span>';
   $('bstat').innerHTML = rows.map(([k,v])=>`<span>${k}</span><span>${v}</span>`).join('');
   if (document.activeElement !== $('cec_follow')) $('cec_follow').value = c.follow ? '1' : '0';
-  if (document.activeElement !== $('cec_rx') && c.rx) $('cec_rx').value = c.rx;
   $('sum_tv').textContent = c.follow ? 'Lights sleep with the TV' : 'Lights stay on';
   showStatus(); setTimeout(tickBoard, 2000); }
 async function bpost(u, body){ say('Working…'); try { const r = await fetch(u, {method:'POST', headers:{'content-type':'application/octet-stream'}, body}); const j = await r.json().catch(()=>({})); say(j.message || j.error || (r.ok ? 'Done' : 'That did not work ('+r.status+')')); return j; } catch(e){ say('That did not work: '+e.message); } }

@@ -366,36 +366,6 @@ esp_err_t hl_hdmi_reg(uint8_t page, uint8_t reg, uint8_t *val, bool write)
     return write ? i2c_master_transmit(s_dev, w, 3, I2C_TIMEOUT_MS) : i2c_master_transmit_receive(s_dev, w, 2, val, 1, I2C_TIMEOUT_MS);
 }
 
-/* ---- CEC through the splitter's own engine -----------------------------------------------------------------
- * The GSV2001 has a CEC engine on page 0x41, laid out like Analog Devices' ADV76xx one (worked out from the CEC code in
- * Kramer's GSV2001 driver). Its pin reaches the bus through R18 (100k), so it listens; with no logical address set
- * it keeps broadcasts. 0x4e bits 1:0 = 1 switches it on; 0x49 bits 0..2 = receive buffer n holds a frame; 0x26 has
- * a 2-bit arrival stamp per buffer (oldest first); a buffer is 17 bytes at 0x15 / 0x27 / 0x38, the last one & 0x1f
- * the length; pulsing 0x4a bit n frees buffer n. */
-static void cec_engine_start(void) { gsv_write_bits(GSV_PAGE(0x41), 0x4e, 0x03, 0, 1); }
-static void cec_engine_poll(void)
-{
-    uint8_t ready = 0;
-    if (gsv_read_bits(GSV_PAGE(0x41), 0x49, 0x07, 0, &ready) != 0) return;
-    while (ready) {
-        uint8_t st = 0; gsv_read_bits(GSV_PAGE(0x41), 0x26, 0x3f, 0, &st);
-        int pick = -1; uint8_t best = 0xff;
-        for (int n = 0; n < 3; n++) {
-            uint8_t stamp = (st >> (2 * n)) & 3;
-            if ((ready & (1 << n)) && stamp && stamp < best) { best = stamp; pick = n; }
-        }
-        if (pick < 0) for (int n = 0; n < 3; n++) if (ready & (1 << n)) { pick = n; break; }
-        static const uint8_t base[3] = { 0x15, 0x27, 0x38 };
-        uint8_t b[17];
-        for (int i = 0; i < 17; i++) gsv_read_bits(GSV_PAGE(0x41), (uint8_t)(base[pick] + i), 0xff, 0, &b[i]);
-        int len = b[16] & 0x1f;
-        if (len > 0 && len <= 16) hl_cec_frame_in(b, len);
-        gsv_write_bits(GSV_PAGE(0x41), 0x4a, (uint8_t)(1 << pick), (uint8_t)pick, 1);
-        gsv_write_bits(GSV_PAGE(0x41), 0x4a, (uint8_t)(1 << pick), (uint8_t)pick, 0);
-        ready &= (uint8_t)~(1 << pick);
-    }
-}
-
 /* the TV output's hot-plug, for the TV's power state (cec.c) */
 static volatile int64_t s_tv_low_since = -1;      /* ms; -1 while the splitter is not running, 0 while hot-plug is high */
 int hl_hdmi_tv_off_ms(void)
@@ -419,9 +389,9 @@ static int tv_hotplug_track(void)
 static void status_led(bool found, bool locked)
 {
     /* solid = picture locked; slow blink = running, no picture; fast blink = splitter not found; dark while idle */
-    if (hl_board_idle()) { gpio_set_level(ONEBOARD_PIN_STATUS_LED, 0); return; }
+    if (hl_board_idle()) { hl_board_status_led(false); return; }
     int64_t ms = esp_timer_get_time() / 1000;
-    gpio_set_level(ONEBOARD_PIN_STATUS_LED, locked ? 1 : found ? (ms / 500) & 1 : (ms / 100) & 1);
+    hl_board_status_led(locked ? true : found ? (ms / 500) & 1 : (ms / 100) & 1);
 }
 
 static void hdmi_task(void *arg)
@@ -461,7 +431,6 @@ static void hdmi_task(void *arg)
         gsv_k1_tx_drive_floor[0] = s_opt_drive;   /* output A (the HDMI connector): gsv_tx.c says what was measured */
         gsv_app_edid_name = CONFIG_HL_ONEBOARD_EDID_NAME;   /* what a source calls this board while no TV's EDID is passed on */
         gsv_system_init(&s_sys);                  /* chip init tables, ports, links, built-in EDID */
-        cec_engine_start();
         if (s_tick_errs) { ESP_LOGE(TAG, "%d I2C transfers failed during chip init", s_tick_errs); }
         ESP_LOGI(TAG, "splitter running (GSV2001): output A %s, output B %s", s_sys.passthrough_txa ? "passes the input through" : "on the Tx core",
                  s_sys.scaler_txb ? "downscaled for 4K inputs" : "not scaled");
@@ -494,7 +463,6 @@ static void hdmi_task(void *arg)
             edid_follow_tv();
             gsv_fsm_run();
             gsv_app_route_update(&s_sys);
-            cec_engine_poll();
             tv_hotplug_track();
             uint16_t took = (uint16_t)((esp_timer_get_time() - t0) / 1000);
             if (s_restart) { ESP_LOGW(TAG, "splitter set-up changed: starting it again"); break; }
