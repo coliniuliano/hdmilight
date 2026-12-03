@@ -5,16 +5,34 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "leds";
 static led_strip_handle_t s_strip;
 static int  s_count;
 static bool s_rgbw;
 static int  s_brightness = 100;
+/* A frame and a rebuild never overlap. The LED task sends a frame every output period and a settings change
+ * rebuilds the strip from the web server's task. led_strip refuses to delete a strip while a frame is on the
+ * wire, and the transmit channel that strip holds is the only one with DMA: a rebuild that landed inside a
+ * frame used to lose the strip for good, with the LEDs stuck on that frame until a restart. */
+static SemaphoreHandle_t s_mux;
 
-esp_err_t hl_leds_init(int gpio, int count, hl_led_type_t type, hl_color_order_t order)
+/* Both called with s_mux held. A strip that will not delete still owns the transmit channel, so it is kept:
+ * the LEDs go on working with the old settings instead of not at all. */
+static esp_err_t strip_del(void)
 {
-    hl_leds_deinit();
+    if (!s_strip) return ESP_OK;
+    led_strip_clear(s_strip);
+    esp_err_t err = led_strip_del(s_strip);
+    if (err != ESP_OK) { ESP_LOGE(TAG, "led_strip_del failed (%s): keeping the strip as it was", esp_err_to_name(err)); return err; }
+    s_strip = NULL;
+    s_count = 0;
+    return ESP_OK;
+}
+
+static esp_err_t strip_new(int gpio, int count, hl_led_type_t type, hl_color_order_t order)
+{
     led_strip_config_t cfg = {
         .strip_gpio_num = gpio,
         .max_leds = count,
@@ -48,10 +66,23 @@ esp_err_t hl_leds_init(int gpio, int count, hl_led_type_t type, hl_color_order_t
     return ESP_OK;
 }
 
+esp_err_t hl_leds_init(int gpio, int count, hl_led_type_t type, hl_color_order_t order)
+{
+    if (!s_mux) s_mux = xSemaphoreCreateMutex();   /* the first call is app_main's, before any other task exists */
+    if (!s_mux) return ESP_ERR_NO_MEM;
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    esp_err_t err = strip_del();
+    if (err == ESP_OK) err = strip_new(gpio, count, type, order);
+    xSemaphoreGive(s_mux);
+    return err;
+}
+
 void hl_leds_deinit(void)
 {
-    if (s_strip) { led_strip_clear(s_strip); led_strip_del(s_strip); s_strip = NULL; }
-    s_count = 0;
+    if (!s_mux) return;
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    strip_del();
+    xSemaphoreGive(s_mux);
 }
 
 void hl_leds_set_brightness(int pct)
@@ -63,18 +94,24 @@ static inline uint32_t scale(uint8_t v) { return ((uint32_t)v * (uint32_t)s_brig
 
 esp_err_t hl_leds_write(const uint8_t *rgb, int count)
 {
-    if (!s_strip) return ESP_ERR_INVALID_STATE;
-    if (count > s_count) count = s_count;
-    for (int i = 0; i < count; i++) {
-        uint32_t r = scale(rgb[i * 3]), g = scale(rgb[i * 3 + 1]), b = scale(rgb[i * 3 + 2]);
-        if (s_rgbw) {
-            uint32_t w = r < g ? (r < b ? r : b) : (g < b ? g : b);   /* common component to the white die */
-            led_strip_set_pixel_rgbw(s_strip, i, r - w, g - w, b - w, w);
-        } else {
-            led_strip_set_pixel(s_strip, i, r, g, b);
+    if (!s_mux) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (s_strip) {
+        if (count > s_count) count = s_count;
+        for (int i = 0; i < count; i++) {
+            uint32_t r = scale(rgb[i * 3]), g = scale(rgb[i * 3 + 1]), b = scale(rgb[i * 3 + 2]);
+            if (s_rgbw) {
+                uint32_t w = r < g ? (r < b ? r : b) : (g < b ? g : b);   /* common component to the white die */
+                led_strip_set_pixel_rgbw(s_strip, i, r - w, g - w, b - w, w);
+            } else {
+                led_strip_set_pixel(s_strip, i, r, g, b);
+            }
         }
+        err = led_strip_refresh(s_strip);
     }
-    return led_strip_refresh(s_strip);
+    xSemaphoreGive(s_mux);
+    return err;
 }
 
 void hl_leds_selftest(void)
