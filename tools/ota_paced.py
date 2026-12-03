@@ -47,7 +47,17 @@ def status(host, timeout=5):
         return json.loads(r.read())
 
 
-def upload(host, port, image, mss, inflight, stall_s=30, log=print):
+def reply_complete(resp):
+    """True once resp holds a whole HTTP reply: the headers and as many body bytes as their Content-Length says."""
+    head, sep, body = resp.partition(b"\r\n\r\n")
+    for line in head.split(b"\r\n")[1:] if sep else ():
+        key, _, value = line.partition(b":")
+        if key.strip().lower() == b"content-length":
+            return len(body) >= int(value)
+    return False
+
+
+def upload(host, port, image, mss, inflight, stall_s=30, reply_s=60, log=print):
     data = open(image, "rb").read()
     head = (f"POST /api/update HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/octet-stream\r\n"
             f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n").encode()
@@ -90,18 +100,21 @@ def upload(host, port, image, mss, inflight, stall_s=30, log=print):
     if txp and txb / txp > eff + 1:
         raise RuntimeError(f"average packet {txb / txp:.0f} B exceeds the {eff} B cap")
     resp = b""
-    s.settimeout(60)                      # the board answers after esp_ota_end + set_boot_partition
+    s.settimeout(reply_s)                 # the board answers after esp_ota_end + set_boot_partition
     try:
-        while True:
+        # The reply ends at its Content-Length, not at the end of the connection: the board's web server leaves the
+        # connection open, and a board with its own radio then restarts without closing or resetting it.
+        while not reply_complete(resp):
             chunk = s.recv(4096)
             if not chunk:
                 break
             resp += chunk
-    except ConnectionResetError:
-        # Every byte was acknowledged, then the board reset the connection: it rebooted before its reply reached us
-        # (seen on every update from this firmware). Whether the update took is decided by the build changing.
+    except (ConnectionResetError, socket.timeout) as e:
+        # Every byte was acknowledged, then the board reset the connection (seen on every update from the firmware
+        # this was written for) or went quiet: it restarted before its reply reached us. Whether the update took is
+        # decided by the build changing.
         s.close()
-        return "RESET", ""
+        return ("RESET" if isinstance(e, ConnectionResetError) else "SILENT"), ""
     s.close()
     head_end = resp.find(b"\r\n\r\n")
     status_line = resp.split(b"\r\n", 1)[0].decode(errors="replace")
@@ -147,9 +160,10 @@ def main():
     line, body = upload(a.host, a.port, a.image, a.mss, a.inflight)
     print(line)
     print(body)
-    reset = line == "RESET"
+    reset = line in ("RESET", "SILENT")
     if reset:
-        print("connection reset after all data was acknowledged (board rebooting?); checking the build")
+        print(f"{'connection reset' if line == 'RESET' else 'no reply'} after all data was acknowledged "
+              "(board rebooting?); checking the build")
     elif " 200 " not in line or '"ok":true' not in body.replace(" ", ""):
         sys.exit("upload rejected")
     if a.no_status:

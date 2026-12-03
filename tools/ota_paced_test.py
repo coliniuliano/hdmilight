@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ota_paced  # noqa: E402
 
 
-def mock_server(port, ready, result, erase_s=3.0, write_s=0.03, stop_after=None):
+def mock_server(port, ready, result, erase_s=3.0, write_s=0.03, stop_after=None, after="close", hold_s=0.0):
     ls = socket.socket()
     ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     ls.bind(("127.0.0.1", port))
@@ -47,14 +47,17 @@ def mock_server(port, ready, result, erase_s=3.0, write_s=0.03, stop_after=None)
         result["sha"] = hashlib.sha256(body).hexdigest()
         result["bytes"] = len(body)
         msg = json.dumps({"ok": True, "bytes": len(body), "slot": "ota_0", "note": "rebooting"})
-        c.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(msg)}\r\n\r\n{msg}".encode())
+        if after != "silent":
+            c.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(msg)}\r\n\r\n{msg}".encode())
+        if after != "close":
+            time.sleep(hold_s)                # the board restarting: connection left open, nothing more ever sent
     except socket.timeout:
         result["error"] = "server recv timeout"
     c.close()
     ls.close()
 
 
-def run(image, port, mss, inflight, **kw):
+def run(image, port, mss, inflight, reply_s=60, **kw):
     ready, result = threading.Event(), {}
     t = threading.Thread(target=mock_server, args=(port, ready, result), kwargs=kw, daemon=True)
     t.start()
@@ -67,10 +70,13 @@ def run(image, port, mss, inflight, **kw):
         peak["after_send"] = max(peak["after_send"], real_unacked(self))
         return n
     socket.socket.send = tracking_send
+    t0 = time.time()
     try:
-        line, body = ota_paced.upload("127.0.0.1", port, image, mss, inflight, stall_s=8, log=lambda *_: None)
+        line, body = ota_paced.upload("127.0.0.1", port, image, mss, inflight, stall_s=8, reply_s=reply_s,
+                                      log=lambda *_: None)
     finally:
         socket.socket.send = real_send
+    result["upload_s"] = time.time() - t0     # without the wait for the mock to finish below
     t.join(10)
     return line, body, result, peak["after_send"]
 
@@ -110,6 +116,24 @@ def main():
     except RuntimeError as e:
         print(f"ok: wedged receiver reported: {e}")
 
+    # What a board with its own radio does (ESP32-S31): it answers, leaves the connection open, and restarts
+    # without closing or resetting it. The reply has to count as complete at its Content-Length.
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
+        f.write(data[:60_000])
+        small = f.name
+    line, body, res, _ = run(small, 18904, 400, 2, reply_s=6, erase_s=0, write_s=0, after="hold", hold_s=8)
+    good = " 200 " in line and '"ok": true' in body and res["upload_s"] < 3
+    print(f"{'ok' if good else 'FAIL'}: reply on a connection the board never closes: '{line}' "
+          f"after {res['upload_s']:.1f} s (the connection stays open 8 s)")
+    ok &= good
+
+    # No reply at all and no reset: reported as unanswered once the wait runs out, for main() to settle by the build.
+    line, body, res, _ = run(small, 18905, 400, 2, reply_s=4, erase_s=0, write_s=0, after="silent", hold_s=6)
+    good = line == "SILENT" and res.get("bytes") == 60_000
+    print(f"{'ok' if good else 'FAIL'}: board that never answers: reported as '{line}' after {res['upload_s']:.1f} s")
+    ok &= good
+
+    os.unlink(small)
     os.unlink(image)
     print("ALL PASSED" if ok else "FAILED")
     sys.exit(0 if ok else 1)
