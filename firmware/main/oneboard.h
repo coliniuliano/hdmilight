@@ -17,7 +17,7 @@
 /* CEC: one bus across both connectors, listened to through 1M, pulled low through Q1 */
 #define ONEBOARD_PIN_CEC_RX       22
 #define ONEBOARD_PIN_CEC_TX       21     /* high = bus low */
-#define ONEBOARD_PIN_STATUS_LED   20     /* D6, high = on */
+#define ONEBOARD_PIN_STATUS_LED   20     /* D6, high = on; PWMed, see hl_board_status_led */
 /* MS2130 capture chip */
 #define ONEBOARD_PIN_MS_PWR_EN    25     /* R10 pulls it high (1.1 V core on); drive low to switch the core off */
 #define ONEBOARD_PIN_MS_DET       7      /* through R58 to the MS2130's GPIO0; floating = demo-board wiring (status LED) */
@@ -69,22 +69,20 @@ typedef struct {
     bool     follow;              /* LEDs go dark while the TV is off */
     uint32_t frames, sent;        /* CEC frames heard, commands sent */
     char     last[56];            /* the last frame heard, hex */
-    const char *rx;               /* which receiver hears the bus: "splitter" or "esp32" */
-    uint32_t rx_errors;           /* esp32 receiver: frames dropped half-way */
-    bool     rx_paused;           /* esp32 receiver: the pin is chattering, listening is paused */
-    const char *last_tx;          /* esp32 receiver: what was read back of the last frame sent, "" if none */
+    uint32_t rx_errors;           /* frames dropped half-way */
+    bool     rx_paused;           /* the pin is chattering, listening is paused */
+    const char *last_tx;          /* what was read back of the last frame sent, "" if none */
 } hl_cec_status_t;
 void hl_cec_start(void);
 void hl_cec_get(hl_cec_status_t *st);
 void hl_cec_set_follow(bool follow);          /* stored in NVS */
-int  hl_cec_selftest(int rounds);            /* bench: how many of `rounds` test frames the ESP32's receiver decoded; -1 if it is not selected */
-bool hl_cec_set_rx(const char *which);        /* "splitter" or "esp32": who listens to the bus; stored in NVS */
+int  hl_cec_selftest(int rounds);            /* bench: how many of `rounds` test frames the receiver decoded */
 bool hl_cec_send(const uint8_t *d, int len);  /* bench: one frame through Q1, as given */
 bool hl_cec_tv_power(bool on);                /* Image View On / Standby to the TV, through Q1 */
-void hl_cec_frame_in(const uint8_t *d, int len);   /* a frame the splitter's CEC engine heard (hdmi.c) */
 bool hl_cec_leds_blank(void);                 /* follow is on and the TV has been off for 0.5 s */
 /* ---- idle (oneboard.c): the TV is off, the LEDs follow it, and the fade has run ---- */
 bool hl_board_idle(void);                     /* hdmi.c: keep the status LED dark while this holds */
+void hl_board_status_led(bool on);            /* D6, dimmed: see oneboard.c */
 /* hdmi.c: how long the TV output's hot-plug has been low, in ms: 0 = high (TV on), -1 = splitter not running */
 int  hl_hdmi_tv_off_ms(void);
 /* hdmi.c: the last "input stuck" record (a source present, no picture for 20 s), kept in NVS; returns its length */

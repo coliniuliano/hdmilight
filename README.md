@@ -62,8 +62,7 @@ Everything is also under `/api/`. There is no password on that page, so keep the
 
 The LEDs fade out shortly after the TV goes to standby and come back when it wakes (the page has TV on/off
 buttons over CEC), and two seconds after the picture stops. While the TV is off the board sleeps: the capture
-chip is switched off and only the TV's hot-plug is watched. CEC is heard by the ESP32 directly, or by the
-splitter's own CEC receiver if you choose that on the page (TV, Advanced).
+chip is switched off and only the TV's hot-plug is watched.
 
 ## What is in here
 

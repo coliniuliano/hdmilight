@@ -3,7 +3,6 @@
  *   GET  /api/board                     splitter and capture-chip state as JSON
  *   GET  /api/edid?which=source|tv|ms2130   256 bytes: what the source is shown / what each sink reported
  *   POST /api/cec?tv=on|off&follow=0|1  switch the TV on or off over CEC / LEDs dark while the TV is off (cec.c);
- *                                       rx=splitter|esp32 picks who listens to the CEC bus (stored);
  *                                       bench: &send=<hex> puts one frame on the bus
  *   POST /api/ms2130?power=on|off|cycle the MS2130's 1.1 V core supply (off also drops it from USB)
  *   GET  /api/ms2130/flash?id=1         JEDEC id of the MS2130's boot flash as JSON
@@ -26,6 +25,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "esp_log.h"
 #include "esp_http_server.h"
 #include "esp_heap_caps.h"
@@ -46,13 +46,27 @@ static void pins(uint64_t mask, gpio_mode_t mode)
 }
 #define PIN(n) (1ULL << (n))
 
+/* D6 is white and, driven steadily, lights up the wall behind a TV in a dark room. It only has to be
+ * readable from up close, so "on" is a short PWM duty rather than a held level. */
+#define STATUS_LED_DUTY 20      /* of 1024 */
+void hl_board_status_led(bool on)
+{
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, on ? STATUS_LED_DUTY : 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 void hl_board_init(void)
 {
     /* Levels first, then directions, so nothing glitches the wrong way. */
     gpio_set_level(ONEBOARD_PIN_GSV_RESETB, 0);          /* the splitter stays in reset until its task starts */
     gpio_set_level(ONEBOARD_PIN_CEC_TX, 0);              /* Q1 off: this board never holds the CEC bus low by accident */
-    gpio_set_level(ONEBOARD_PIN_STATUS_LED, 0);
-    pins(PIN(ONEBOARD_PIN_GSV_RESETB) | PIN(ONEBOARD_PIN_CEC_TX) | PIN(ONEBOARD_PIN_STATUS_LED), GPIO_MODE_OUTPUT);
+    pins(PIN(ONEBOARD_PIN_GSV_RESETB) | PIN(ONEBOARD_PIN_CEC_TX), GPIO_MODE_OUTPUT);
+    const ledc_timer_config_t lt = { .speed_mode = LEDC_LOW_SPEED_MODE, .timer_num = LEDC_TIMER_0, .freq_hz = 1000,
+                                     .duty_resolution = LEDC_TIMER_10_BIT, .clk_cfg = LEDC_AUTO_CLK };
+    const ledc_channel_config_t lc = { .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0,
+                                       .gpio_num = ONEBOARD_PIN_STATUS_LED, .duty = 0 };
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_timer_config(&lt));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_channel_config(&lc));
     /* Inputs with no pulls: the board has its own (R27 on CSB, R10 on MS_PWR_EN, R31/D5 on the MS2130's GPIO0),
      * and the flash lines belong to the MS2130 whenever it runs. */
     pins(PIN(ONEBOARD_PIN_GSV_INT) | PIN(ONEBOARD_PIN_GSV_CSB) | PIN(ONEBOARD_PIN_CEC_RX) | PIN(ONEBOARD_PIN_MS_DET) |
@@ -81,7 +95,7 @@ void hl_board_set_idle(bool idle)
     s_idle = idle;
     ESP_LOGI(TAG, "%s", idle ? "the TV is off: capture chip and status LED off" : "the TV is back: capture chip on");
     hl_ms2130_power(!idle);
-    if (idle) gpio_set_level(ONEBOARD_PIN_STATUS_LED, 0);
+    if (idle) hl_board_status_led(false);
 }
 bool hl_board_idle(void) { return s_idle; }
 
@@ -198,7 +212,6 @@ void hl_board_console_help(void)
            "  flash read|begin|commit  the capture chip's flash over SPI, as hex lines: tools/ms2130_serial.py\n"
            "  tv on|off              switch the TV on or off over CEC\n"
            "  tv follow on|off       LEDs fade out while the TV is off\n"
-           "  tv rx esp32|splitter   who listens to the CEC bus: the ESP32's own pin (default) or the splitter (stored)\n"
            "  cectest [rx]           are the ESP32's two CEC pins connected? / rx: does its receiver decode frames?\n"
            "  gsv lines              is an I2C line to the splitter bridged to its reset line, or open?\n");
 }
@@ -257,10 +270,8 @@ bool hl_board_console(int argc, char **argv)
         printf("capture chip: core %s, USB %s\n", hl_ms2130_powered() ? "on" : "off", hl_capture_connected() ? "streaming" : "not streaming");
         printf("TV: %s (CEC says %s), LEDs %s it; %lu CEC frames heard, last %s; %lu commands sent\n", c.tv, c.tv_cec,
                c.follow ? "follow" : "ignore", (unsigned long)c.frames, c.last[0] ? c.last : "-", (unsigned long)c.sent);
-        printf("CEC receiver: %s", !strcmp(c.rx, "esp32") ? "the ESP32's own pin" : "the splitter");
-        if (!strcmp(c.rx, "esp32")) printf(", %lu frames dropped half-way%s%s%s", (unsigned long)c.rx_errors, c.rx_paused ? ", PAUSED (pin chattering)" : "",
-                                           c.last_tx[0] ? "; last frame sent: " : "", c.last_tx);
-        printf("\n");
+        printf("CEC receiver: %lu frames dropped half-way%s%s%s\n", (unsigned long)c.rx_errors, c.rx_paused ? ", PAUSED (pin chattering)" : "",
+               c.last_tx[0] ? "; last frame sent: " : "", c.last_tx);
     } else if (!strcmp(argv[0], "usb")) {
         char buf[256]; int n = hl_msusb_list(buf, sizeof buf);
         if (n < 0) printf("busy (a flash job is running)\n"); else if (n == 0) printf("no USB device\n"); else printf("%s", buf);
@@ -272,9 +283,7 @@ bool hl_board_console(int argc, char **argv)
         static const char *st[] = { "idle", "running", "done", "failed" };
         printf("%s %s %d %%  %s\n", st[j.state], j.stage, j.pct, j.msg);
     } else if (!strcmp(argv[0], "cectest") && argc >= 2 && !strcmp(argv[1], "rx")) {
-        int n = hl_cec_selftest(10);
-        if (n < 0) printf("the splitter's receiver is selected: 'tv rx esp32' first\n");
-        else printf("ESP32 CEC receiver: %d of 10 test frames decoded from the pin\n", n);
+        printf("CEC receiver: %d of 10 test frames decoded from the pin\n", hl_cec_selftest(10));
     } else if (!strcmp(argv[0], "cectest")) {
         cec_pin_test();
     } else if (!strcmp(argv[0], "pins")) {
@@ -309,10 +318,9 @@ bool hl_board_console(int argc, char **argv)
     } else if (!strcmp(argv[0], "tv") && argc >= 2) {
         if (!strcmp(argv[1], "on") || !strcmp(argv[1], "off")) hl_cec_tv_power(!strcmp(argv[1], "on"));
         else if (!strcmp(argv[1], "follow") && argc >= 3) hl_cec_set_follow(!strcmp(argv[2], "on"));
-        else if (!strcmp(argv[1], "rx") && argc >= 3) { if (!hl_cec_set_rx(argv[2])) { printf("tv rx splitter|esp32\n"); return true; } }
         else return false;
         hl_cec_status_t c; hl_cec_get(&c);
-        printf("TV %s, LEDs %s it, CEC heard through %s\n", c.tv, c.follow ? "follow" : "ignore", c.rx);
+        printf("TV %s, LEDs %s it\n", c.tv, c.follow ? "follow" : "ignore");
     } else return false;
     return true;
 }
@@ -384,7 +392,6 @@ static esp_err_t h_board(httpd_req_t *req)
     cJSON_AddNumberToObject(c, "frames", cs.frames);
     cJSON_AddNumberToObject(c, "sent", cs.sent);
     cJSON_AddStringToObject(c, "last_frame", cs.last);
-    cJSON_AddStringToObject(c, "rx", cs.rx);
     cJSON_AddNumberToObject(c, "rx_errors", cs.rx_errors);
     cJSON_AddBoolToObject(c, "rx_paused", cs.rx_paused);
     cJSON_AddStringToObject(c, "last_tx", cs.last_tx);
@@ -515,21 +522,15 @@ static esp_err_t h_cec(httpd_req_t *req)
         any = true;
     }
     if (query(req, "follow", v, sizeof v)) { hl_cec_set_follow(v[0] == '1'); any = true; }
-    char rx[12];
-    if (query(req, "rx", rx, sizeof rx)) {
-        if (!hl_cec_set_rx(rx)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "rx=splitter|esp32");
-        any = true;
-    }
     if (query(req, "tv", v, sizeof v)) {
         if (strcmp(v, "on") && strcmp(v, "off")) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "tv=on|off");
         hl_cec_tv_power(!strcmp(v, "on")); any = true;
     }
-    if (!any) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "tv=on|off, follow=0|1 and/or rx=splitter|esp32");
+    if (!any) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "tv=on|off and/or follow=0|1");
     hl_cec_status_t cs; hl_cec_get(&cs);
     cJSON *j = cJSON_CreateObject();
     cJSON_AddStringToObject(j, "tv", cs.tv);
     cJSON_AddBoolToObject(j, "follow", cs.follow);
-    cJSON_AddStringToObject(j, "rx", cs.rx);
     if (cs.last_tx[0]) cJSON_AddStringToObject(j, "last_tx", cs.last_tx);
     return send_json(req, j);
 }
