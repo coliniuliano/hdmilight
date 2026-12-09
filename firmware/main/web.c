@@ -118,6 +118,8 @@ static cJSON *cfg_to_json(const hl_cfg_t *c)
     cJSON_AddNumberToObject(j, "led_type", c->led_type);
     cJSON_AddNumberToObject(j, "gpio", c->gpio);
     cJSON_AddNumberToObject(j, "color_order", c->color_order);
+    cJSON_AddNumberToObject(j, "led_start", c->led_start);
+    cJSON_AddBoolToObject(j, "led_ccw", c->led_ccw);
     cJSON_AddNumberToObject(j, "brightness_pct", c->brightness_pct);
     cJSON_AddNumberToObject(j, "hdr_mode", c->hdr_mode);
     cJSON_AddBoolToObject(j, "blackborder", c->blackborder);
@@ -171,6 +173,8 @@ static esp_err_t h_config_post(httpd_req_t *req)
     GET_INT(depth_pct, 2, 50);
     GET_INT(led_type, 0, 2);
     GET_INT(color_order, 0, 5);
+    GET_INT(led_start, 0, 3);
+    GET_BOOL(led_ccw);
     GET_INT(brightness_pct, 1, 100);
     GET_INT(hdr_mode, 0, 2);
     GET_BOOL(blackborder);

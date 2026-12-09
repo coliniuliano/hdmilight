@@ -57,6 +57,7 @@ void hl_cfg_defaults(hl_cfg_t *c)
     c->power_limit_pct = 100;
     c->out_mode = 0; c->out_rgb[0] = c->out_rgb[1] = c->out_rgb[2] = 255;
     c->color_order = HL_ORDER_GRB;
+    c->led_start = HL_START_TOP_LEFT; c->led_ccw = 0;
     strlcpy(c->hostname, HL_HOSTNAME, sizeof c->hostname);
     strlcpy(c->wifi_ssid, HL_WIFI_SSID, sizeof c->wifi_ssid);
     strlcpy(c->wifi_pass, HL_WIFI_PASS, sizeof c->wifi_pass);
@@ -73,7 +74,7 @@ esp_err_t hl_cfg_load(hl_cfg_t *c)
     err = nvs_get_blob(h, KEY, &stored, &len);
     nvs_close(h);
     /* each version appended fields: copy the stored prefix, keep the defaults for the rest */
-    const size_t prefix[] = { 0, offsetof(hl_cfg_t, temp_preset), offsetof(hl_cfg_t, out_mode), offsetof(hl_cfg_t, color_order), sizeof(hl_cfg_t) };
+    const size_t prefix[] = { 0, offsetof(hl_cfg_t, temp_preset), offsetof(hl_cfg_t, out_mode), offsetof(hl_cfg_t, color_order), offsetof(hl_cfg_t, led_start), sizeof(hl_cfg_t) };
     if (err == ESP_OK && stored.version >= 1 && stored.version <= HL_CFG_VERSION && len <= sizeof stored) {
         memcpy(c, &stored, len < prefix[stored.version] ? len : prefix[stored.version]);
         c->version = HL_CFG_VERSION;

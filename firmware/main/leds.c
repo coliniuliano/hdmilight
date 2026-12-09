@@ -12,6 +12,8 @@ static led_strip_handle_t s_strip;
 static int  s_count;
 static bool s_rgbw;
 static int  s_brightness = 100;
+static int  s_first;           /* frame index of the strip's first light */
+static bool s_ccw;
 /* A frame and a rebuild never overlap. The LED task sends a frame every output period and a settings change
  * rebuilds the strip from the web server's task. led_strip refuses to delete a strip while a frame is on the
  * wire, and the transmit channel that strip holds is the only one with DMA: a rebuild that landed inside a
@@ -85,6 +87,14 @@ void hl_leds_deinit(void)
     xSemaphoreGive(s_mux);
 }
 
+void hl_leds_set_order(int first, bool ccw)
+{
+    if (s_mux) xSemaphoreTake(s_mux, portMAX_DELAY);
+    s_first = first < 0 ? 0 : first;
+    s_ccw = ccw;
+    if (s_mux) xSemaphoreGive(s_mux);
+}
+
 void hl_leds_set_brightness(int pct)
 {
     s_brightness = pct < 1 ? 1 : (pct > 100 ? 100 : pct);
@@ -100,7 +110,8 @@ esp_err_t hl_leds_write(const uint8_t *rgb, int count)
     if (s_strip) {
         if (count > s_count) count = s_count;
         for (int i = 0; i < count; i++) {
-            uint32_t r = scale(rgb[i * 3]), g = scale(rgb[i * 3 + 1]), b = scale(rgb[i * 3 + 2]);
+            const int k = s_ccw ? ((s_first - 1 - i) % count + count) % count : (s_first + i) % count;   /* frame index of strip light i */
+            uint32_t r = scale(rgb[k * 3]), g = scale(rgb[k * 3 + 1]), b = scale(rgb[k * 3 + 2]);
             if (s_rgbw) {
                 uint32_t w = r < g ? (r < b ? r : b) : (g < b ? g : b);   /* common component to the white die */
                 led_strip_set_pixel_rgbw(s_strip, i, r - w, g - w, b - w, w);

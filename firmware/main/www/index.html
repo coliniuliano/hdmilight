@@ -200,16 +200,20 @@
   <details class="sec">
     <summary><b>Light strip</b><span id="sum_strip"></span></summary>
     <div class="body">
-      <p class="hint">How many lights are on each edge, going clockwise from the top left corner.</p>
+      <p class="hint">Where the strip's first light is, which way it runs, and how many lights are on each edge.</p>
       <div class="grid">
-        <label class="f">Along the top<input id="top" type="number" min="0" max="300"></label>
-        <label class="f">Down the right<input id="right" type="number" min="0" max="300"></label>
-        <label class="f">Along the bottom<input id="bottom" type="number" min="0" max="300"></label>
-        <label class="f">Up the left<input id="left" type="number" min="0" max="300"></label>
+        <label class="f">First light<select id="led_start"><option value="0">Top left</option><option value="1">Top right</option><option value="2">Bottom right</option><option value="3">Bottom left</option></select></label>
+        <label class="f">Runs (seen from the front)<select id="led_ccw"><option value="false">Clockwise</option><option value="true">Counter-clockwise</option></select></label>
+      </div>
+      <div class="grid">
+        <label class="f">Top edge<input id="top" type="number" min="0" max="300"></label>
+        <label class="f">Right edge<input id="right" type="number" min="0" max="300"></label>
+        <label class="f">Bottom edge<input id="bottom" type="number" min="0" max="300"></label>
+        <label class="f">Left edge<input id="left" type="number" min="0" max="300"></label>
       </div>
       <div class="row">
         <button type="button" onclick="post('/api/selftest')">Run a test chase</button>
-        <span class="hint">A dot runs round the strip so you can check the count and direction.</span>
+        <span class="hint">A dot runs round the strip. With the right settings it starts at the top left and goes clockwise.</span>
       </div>
       <details class="more"><summary>Strip type and colours</summary>
         <div class="body">
@@ -271,9 +275,9 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
-const fields = ['top','right','bottom','left','depth_pct','led_type','color_order','hdr_mode','blackborder','block','smooth_stiffness','smooth_damping','no_signal_ms',
+const fields = ['top','right','bottom','left','depth_pct','led_type','color_order','led_start','led_ccw','hdr_mode','blackborder','block','smooth_stiffness','smooth_damping','no_signal_ms',
   'gamma','luminance','saturation','scale','backlight_pct','backlight_colored','power_limit_pct','temp_preset'];
-const boolFields = ['blackborder','backlight_colored'];
+const boolFields = ['blackborder','backlight_colored','led_ccw'];
 let cfg = null, st = {out_mode:0}, bd = null, offline = false, lastOn = 0;
 const esc = t => String(t).replace(/[&<>"']/g, ch => '&#'+ch.charCodeAt(0)+';');
 let toastT;

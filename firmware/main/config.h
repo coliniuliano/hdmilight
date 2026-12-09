@@ -4,9 +4,10 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-#define HL_CFG_VERSION 4
+#define HL_CFG_VERSION 5
 
 typedef enum { HL_LED_TYPE_WS2812 = 0, HL_LED_TYPE_SK6812_RGBW = 1, HL_LED_TYPE_WS2811 = 2 } hl_led_type_t;
+typedef enum { HL_START_TOP_LEFT = 0, HL_START_TOP_RIGHT, HL_START_BOTTOM_RIGHT, HL_START_BOTTOM_LEFT } hl_led_start_t;
 typedef enum { HL_ORDER_GRB = 0, HL_ORDER_RGB, HL_ORDER_BRG, HL_ORDER_RBG, HL_ORDER_GBR, HL_ORDER_BGR } hl_color_order_t;
 
 typedef struct {
@@ -44,6 +45,9 @@ typedef struct {
     uint8_t  out_rgb[3];
     /* v4 */
     uint8_t  color_order;       /* hl_color_order_t: byte order the strip expects */
+    /* v5: where the strip's first light is and which way it runs */
+    uint8_t  led_start;         /* hl_led_start_t */
+    uint8_t  led_ccw;           /* 1 = counter-clockwise (seen from the front) */
 } hl_cfg_t;
 
 void      hl_cfg_defaults(hl_cfg_t *c);

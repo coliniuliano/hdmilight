@@ -115,8 +115,17 @@ static int build_pipeline(const hl_cfg_t *c)
     return rc;
 }
 
+/* Frame index of the light at the strip's start corner: the frame runs clockwise from the top left, one edge
+ * after another, so a corner's index is the count of the edges before it. */
+static void set_strip_order(const hl_cfg_t *c)
+{
+    const int before[4] = { 0, c->top, c->top + c->right, c->top + c->right + c->bottom };
+    hl_leds_set_order(before[c->led_start & 3], c->led_ccw);
+}
+
 static void build_strip(const hl_cfg_t *c)
 {
+    set_strip_order(c);
     hl_leds_init(c->gpio, s_n_leds, (hl_led_type_t)c->led_type, (hl_color_order_t)c->color_order);
     hl_leds_set_brightness(c->brightness_pct);
 }
@@ -171,7 +180,7 @@ esp_err_t hl_app_apply_config(const hl_cfg_t *in)
         hl_output_cfg oc; output_cfg(c, &oc);
         hl_pipeline_set_output(&s_pipe, &oc);
     }
-    if (strip) build_strip(&s_cfg); else hl_leds_set_brightness(c->brightness_pct);
+    if (strip) build_strip(&s_cfg); else { set_strip_order(c); hl_leds_set_brightness(c->brightness_pct); }
     xSemaphoreGive(s_lock);
     hl_cfg_save(&s_cfg);
     return rc == 0 ? ESP_OK : ESP_FAIL;
