@@ -1,0 +1,15 @@
+# Usermod descriptors (usermod.h, HL_USERMOD) gathered from every component into one table in flash, sorted by
+# name, between _hl_usermod_array_start and _hl_usermod_array_end.
+[sections:hl_usermod_desc]
+entries:
+    .hl_usermod_desc+
+
+[scheme:hl_usermod_desc_default]
+entries:
+    hl_usermod_desc -> flash_rodata
+
+[mapping:hl_usermod_desc]
+archive: *
+entries:
+    * (hl_usermod_desc_default);
+        hl_usermod_desc -> flash_rodata KEEP() SORT(name) SURROUND(hl_usermod_array)

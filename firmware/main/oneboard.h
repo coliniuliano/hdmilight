@@ -59,6 +59,7 @@ void hl_hdmi_bench_lines(void);               /* bench: is SDA or SCL bridged to
 void hl_hdmi_setup(int passthrough, int scale, int tv_hdcp, int drive);
 void hl_hdmi_get_setup(int *passthrough, int *scale, int *tv_hdcp, int *drive);
 void hl_hdmi_get_status(hl_hdmi_status_t *s);
+void hl_hdmi_restart(void);                   /* set the splitter up again (a usermod's layout changed) */
 /* 256 bytes each: 0 = what the source is shown, 1 = read from the TV, 2 = read from the MS2130. Returns 256 or 0. */
 size_t hl_hdmi_get_edid(int which, uint8_t *out);
 

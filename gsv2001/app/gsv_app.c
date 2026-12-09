@@ -25,6 +25,7 @@ void gsv_system_init(gsv_system *s)   /* 0x080106f4 app_init, object part */
      * so the TV gets 4K60 / HDR untouched); output B takes the Tx core, which the route update below feeds from the
      * scaler when the input is 4K and scaler_txb is set (the datasheet's 4K + 1080p example). */
     s->txa.bypass = s->passthrough_txa ? 1 : 0;
+    s->txb.bypass = (s->passthrough_txb && !s->passthrough_txa) ? 1 : 0;   /* not in the original: the swapped layout */
     s->txa.no_hdcp = s->no_hdcp_txa ? 1 : 0;
     s->txb.no_hdcp = 1;                                 /* output B's sink is the capture chip: it has no HDCP */
     gsv_port_create(&s->chip, &s->rx0, GSV_ID_RX0, GSV_KIND_RX);
@@ -76,6 +77,7 @@ int gsv_app_route_update(gsv_system *s)   /* 0x080079dc "TxBConnectStyle" */
     if (s->chip.c0 != 1) return -4;
     /* only output B is routed: direct, or through the scaler for 4K */
     if (s->rx0.rx->locked != 1) return 0;
+    if (s->txb.bypass == 1) return 0;               /* output B is the pass-through: nothing to route */
     int w = route_wanted(s, &s->rx0, &s->txb);
     if (w == 2) w = 1;
     if (w != 0 && route_current(&s->rx0, &s->txb, &s->scaler, &s->color) != w) {

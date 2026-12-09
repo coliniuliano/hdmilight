@@ -1,11 +1,12 @@
 set(hl_srcs "app_main.c" "capture.c" "leds.c" "config.c" "net.c" "web.c" "logbuf.c" "esphome_api.c" "homeassistant.c" "netwatch.c" "crashlog.c"
-            "console.c" "oneboard.c" "hdmi.c" "msflash.c" "cec.c" "cec_core.c" "ms2130_image.c" "ms213x_proto.c" "ms2130_usb.c")
+            "console.c" "oneboard.c" "hdmi.c" "msflash.c" "cec.c" "cec_core.c" "ms2130_image.c" "ms213x_proto.c" "ms2130_usb.c" "usermods.c")
 idf_component_register(SRCS ${hl_srcs}
                        INCLUDE_DIRS "."
                        REQUIRES hl_core usb esp_driver_jpeg esp_driver_gpio esp_timer nvs_flash
                                 esp_wifi esp_netif esp_event esp_http_server dns_server app_update esp_app_format
                                 gsv esp_driver_i2c esp_driver_spi esp_driver_gptimer esp_driver_uart esp_driver_usb_serial_jtag esp_driver_ledc
-                       EMBED_TXTFILES "www/index.html")
+                       EMBED_TXTFILES "www/index.html"
+                       LDFRAGMENTS "usermods.lf")   # the usermod table (usermod.h)
 
 # Tone-map LUT baked at build time with the host compiler (tools/bake_lut.c + core/), from
 # model_calibrated.h when present. Regenerated whenever the model, the core or the size changes.

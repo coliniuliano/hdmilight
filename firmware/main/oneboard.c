@@ -12,6 +12,7 @@
  *   POST /api/reg?page=20&reg=46&val=84     write one GSV2001 register (the console's 'reg')
  *   POST /api/hdmi?restart=1            pulse the splitter's reset line and set it up again
  *   POST /api/hdmi?passthrough=0|1&scale=0|1&tvhdcp=0|1&drive=0..2   bench: set the splitter up differently and restart it
+ *   GET|POST /api/usermods[?name=<name>&on=0|1]   the usermods in this firmware and whether each is on (usermods.c)
  *   GET  /api/i2c                       the addresses answering on the splitter's I2C bus (the console's 'i2c')
  *   GET  /api/incident                  the last time the input stayed without a picture with a source present
  * The three SPI flash calls switch the MS2130 off while they run; tools/ms2130_flash.sh wraps them. The serial
@@ -19,6 +20,7 @@
  * ms2130_usb.c adds /api/ms2130/usb for the same flash over USB, registered from here. */
 #include "board.h"
 #include "oneboard.h"
+#include "usermod.h"
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
 #include <string.h>
@@ -103,6 +105,7 @@ void hl_board_start(void)
 {
     ESP_LOGI(TAG, "HDMI Light v3 oneboard (revision A): MS_PWR_EN reads %d (1 = MS2130 core on), GSV INT reads %d",
              gpio_get_level(ONEBOARD_PIN_MS_PWR_EN), gpio_get_level(ONEBOARD_PIN_GSV_INT));
+    hl_usermods_init();                          /* before the splitter and CEC, whose set-up they may change */
     hl_hdmi_start();
     hl_cec_start();
 }
@@ -384,6 +387,7 @@ static esp_err_t h_board(httpd_req_t *req)
     cJSON_AddNumberToObject(m, "usb_frames", hl_capture_frames_total());
     cJSON_AddBoolToObject(m, "gpio0_pin", gpio_get_level(ONEBOARD_PIN_MS_DET));
     cJSON_AddBoolToObject(j, "idle", hl_board_idle());   /* splitter paused: the readings above are its last */
+    hl_usermods_board_json(j);                           /* each usermod that is on adds its own object */
     hl_cec_status_t cs; hl_cec_get(&cs);
     cJSON *c = cJSON_AddObjectToObject(j, "cec");
     cJSON_AddStringToObject(c, "tv", cs.tv);
@@ -601,5 +605,7 @@ esp_err_t hl_board_register_http(void *httpd)
         esp_err_t e = httpd_register_uri_handler((httpd_handle_t)httpd, &uris[i]);
         if (e != ESP_OK) { ESP_LOGE(TAG, "registering %s: %s", uris[i].uri, esp_err_to_name(e)); return e; }
     }
+    esp_err_t e = hl_usermods_register_http(httpd);  /* /api/usermods and each usermod's own */
+    if (e != ESP_OK) return e;
     return hl_msusb_register_http(httpd);            /* /api/ms2130/usb: the capture chip's flash over USB */
 }

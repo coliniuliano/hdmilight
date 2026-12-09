@@ -49,8 +49,57 @@ static void ev_sink(unsigned page)          /* a 1080p HDMI sink on Tx A (0x60) 
 }
 #define CHECK(cond, what) do { if (!(cond)) { fprintf(stderr, "FAIL: %s\n", what); fails++; } } while (0)
 
-int main(void)
+/* The swapped layout (the oneboard's TV dimming usermod, CONFIG_HL_USERMOD_TV_DIM): output A, the TV, on the Tx core with a picture gain,
+ * output B, the capture chip, the pass-through. Not run by any firmware found; what it checks is that the SDK gets
+ * the same distance as above with the roles exchanged, and that the gain lands in the core's matrix and leaves again. */
+static int swapped(void)
 {
+    static gsv_system sys; int fails = 0;
+    set(0x02, 0x9c, 0x20); set(0x02, 0x91, 0x90);
+    gsv_platform_init(&pf);
+    sys.passthrough_txb = 1;
+    gsv_k1_tx_gain_x1000[0] = 500;
+    gsv_system_init(&sys);
+    CHECK(sys.txb.idx == 0xff && (get(0x01, 0x09) & 0x30) == 0x20, "output B is not set to pass-through after init");
+    CHECK(sys.txa.idx == 0 && (get(0x01, 0x09) & 0x03) == 0, "output A is not on the Tx core after init");
+    for (int t = 0; t < 400; t++) {
+        if (t == 1) set(0x03, 0x10, 0x02);
+        if (t == 55) ev_lock_4k60();
+        if (t == 60) ev_sink(0x60);
+        if (t == 64) ev_sink(0x70);
+        gsv_fsm_run();
+        gsv_app_route_update(&sys);
+        if (t % 50 == 0) gsv_tx_csc_gain_refresh(&sys.txa);
+    }
+    CHECK(sys.rx0.rx->locked == 1 && sys.rx0.rx->stable == 1, "input not locked and stable");
+    CHECK(*sys.txa.tx_state == TXPLUG_STABLE && sys.txa.status->tmds_locked == 1, "output A (TV, Tx core) not running");
+    CHECK(*sys.txb.tx_state == TXPLUG_STABLE && sys.txb.status->tmds_locked == 1, "output B (capture, pass-through) not running");
+    CHECK(sys.txb.idx == 0xff && (get(0x01, 0x09) & 0x30) == 0x20, "output B left pass-through mode");
+    CHECK(sys.txa.source == &sys.rx0 && (get(0x01, 0x05) & 7) == 0, "output A is not fed straight from the input");
+    CHECK(sys.txb.video->pixclk == 594, "output B (pass-through) does not carry the input's 594 MHz");   /* a core output reads the model's preset clock, as in the replays */
+    CHECK(sys.txa.status->hdmi_mode == 1 && sys.txb.status->hdmi_mode == 1, "an output is not in HDMI mode");
+    /* RGB limited range in and out: identity * 0.5, offsets 16 * 0.5 = 8 codes = 0x80 at scale 0 */
+    static const uint8_t want[24] = { 0x08,0,0,0,0,0,0,0x80, 0,0,0x08,0,0,0,0,0x80, 0,0,0,0,0x08,0,0,0x80 };
+    CHECK(gsv_tx_csc_gain_refresh(&sys.txa) == 1, "the gain is not reported as applied");
+    CHECK(get(0x40, 0x2b) == 0x80 && memcmp(&reg[0x402c], want, 24) == 0, "the core's matrix is not identity x 0.5 with offset 8");
+    /* YCbCr 4:4:4 BT.709 limited in and out (the bedroom source): the matrix measured on the board 2026-12-08 */
+    static const uint8_t ycc[24] = { 0x08,0,0,0,0,0,0x04,0, 0,0,0x08,0,0,0,0,0x80, 0,0,0,0,0x08,0,0x04,0 };
+    sys.txa.video->v2 = sys.txa.video->v3 = 2; sys.txa.video->colorspace = 2;
+    CHECK(gsv_tx_csc_gain_refresh(&sys.txa) == 1 && get(0x40, 0x2b) == 0x80 && memcmp(&reg[0x402c], ycc, 24) == 0, "the YCbCr matrix is not the one measured");
+    sys.txa.video->colorspace = 3;
+    CHECK(gsv_tx_csc_gain_refresh(&sys.txa) == -1 && (get(0x40, 0x2b) & 0x80) == 0, "4:2:0 is not refused, or the matrix stays on");
+    sys.txa.video->colorspace = 2;
+    gsv_k1_tx_gain_x1000[0] = 1000;
+    CHECK(gsv_tx_csc_gain_refresh(&sys.txa) == 0 && (get(0x40, 0x2b) & 0x80) == 0, "the matrix stays on after the gain is removed");
+    CHECK(bad_dev == 0, "transfers addressed to a device other than 0xB0");
+    if (fails) return 1;
+    printf("ok: GSV2001 swapped set-up: output A on the Tx core with a 0.5 gain, output B pass-through, %d writes\n", writes);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "swapped") == 0) return swapped();
     static gsv_system sys; int fails = 0;
     set(0x02, 0x9c, 0x20); set(0x02, 0x91, 0x90);       /* Rx PLL calibrated */
     gsv_platform_init(&pf);

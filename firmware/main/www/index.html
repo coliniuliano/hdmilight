@@ -165,7 +165,7 @@
   </details>
 
   <details class="sec" id="tvsec" hidden>
-    <summary><b>TV</b><span id="sum_tv"></span></summary>
+    <summary><b>TV</b><span><span id="sum_tv"></span></span></summary>
     <div class="body">
       <label class="f">When the TV turns off<select id="cec_follow" onchange="setCec('follow', this.value)"><option value="1">Lights sleep too</option><option value="0">Lights stay on</option></select></label>
       <div class="row">
@@ -222,6 +222,11 @@
         </div>
       </details>
     </div>
+  </details>
+
+  <details class="sec" id="umsec" hidden>
+    <summary><b>Usermods</b><span id="sum_um"></span></summary>
+    <div class="body"><p class="hint">Extra features for unusual set-ups. Each is off until switched on here, for this board only.</p><div id="umlist" style="display:flex;flex-direction:column;gap:18px"></div></div>
   </details>
 
   <details class="sec">
@@ -421,6 +426,7 @@ async function tickBoard(){ let b; try { b = await get('/api/board'); } catch(e)
   $('bstat').innerHTML = rows.map(([k,v])=>`<span>${k}</span><span>${v}</span>`).join('');
   if (document.activeElement !== $('cec_follow')) $('cec_follow').value = c.follow ? '1' : '0';
   $('sum_tv').textContent = c.follow ? 'Lights sleep with the TV' : 'Lights stay on';
+  umEach('board', b);
   showStatus(); setTimeout(tickBoard, 2000); }
 async function bpost(u, body){ say('Working…'); try { const r = await fetch(u, {method:'POST', headers:{'content-type':'application/octet-stream'}, body}); const j = await r.json().catch(()=>({})); say(j.message || j.error || (r.ok ? 'Done' : 'That did not work ('+r.status+')')); return j; } catch(e){ say('That did not work: '+e.message); } }
 function setCec(k, v){ bpost('/api/cec?'+k+'='+v); }
@@ -437,7 +443,28 @@ async function usbJob(op, f){ if (op === 'write' && (!f || !confirm('Erase the c
   try { const r = await fetch('/api/ms2130/usb?op='+op, {method:'POST', headers:{'content-type':'application/octet-stream'}, body: f}); const j = await r.json().catch(()=>({}));
     if (!r.ok) { $('usbmsg').textContent = j.error || ('Did not work: '+r.status); return; } } catch(e){ $('usbmsg').textContent = 'Did not work: '+e.message; return; }
   usbPoll(); }
-loadCfg().then(()=>{ tickLeds(); tickStatus(); tickFrame(); tickLog(); tickBoard();
+/* ---- usermods (firmware/main/usermod.h): the list comes from /api/usermods, empty when none is in the firmware. A
+ * usermod with a script (GET /api/usermods/ui) builds its own controls; the script calls hlUsermod(name, handlers):
+ *   state(m)  its entry of /api/usermods ({name, title, on, ...}), at once and whenever it is switched
+ *   board(b)  every /api/board answer (its own object is there while it is on)
+ * Each usermod's entry in the Usermods section has an empty <div id="um_<name>"> for controls that belong there. */
+let umList = null; const umHandlers = {};
+function umEach(fn, arg){ for (const [n, h] of Object.entries(umHandlers)) if (h[fn]) try { h[fn](arg); } catch(e){ console.error('usermod '+n, e); } }
+function hlUsermod(name, h){ umHandlers[name] = h; const m = umList && umList.find(x=>x.name===name);
+  if (m && h.state) h.state(m); if (bd && h.board) h.board(bd); }
+function showUsermods(list){ if (!list || !list.length) return; $('umsec').hidden = false;
+  $('sum_um').textContent = list.filter(m=>m.on).map(m=>m.title).join(', ') || 'None on';
+  if (!umList) { $('umlist').innerHTML = list.map(m=>`<div><div class="row between"><b>${esc(m.title)}</b><div class="seg" role="group" aria-label="${esc(m.title)}">`
+      + `<button type="button" id="um_${m.name}_off" onclick="setUsermod('${m.name}',0)">Off</button><button type="button" id="um_${m.name}_on" onclick="setUsermod('${m.name}',1)">On</button></div></div>`
+      + `<p class="hint">${esc(m.about)}</p><div id="um_${m.name}"></div></div>`).join('');
+    for (const m of list) if (m.ui) { const s = document.createElement('script'); s.src = '/api/usermods/ui?name='+encodeURIComponent(m.name); document.head.appendChild(s); } }
+  umList = list;
+  for (const m of list) { $('um_'+m.name+'_off').setAttribute('aria-pressed', !m.on); $('um_'+m.name+'_on').setAttribute('aria-pressed', m.on);
+    const h = umHandlers[m.name]; if (h && h.state) h.state(m); } }
+async function setUsermod(name, on){ try { const r = await fetch('/api/usermods?name='+encodeURIComponent(name)+'&on='+on, {method:'POST'}); if (!r.ok) throw new Error(r.status);
+  showUsermods(await r.json()); say(on ? 'Switched on' : 'Switched off'); const b = await get('/api/board'); bd = b; umEach('board', b); } catch(e){ say('That did not work: '+e.message); } }
+
+loadCfg().then(()=>{ tickLeds(); tickStatus(); tickFrame(); tickLog(); tickBoard(); get('/api/usermods').then(showUsermods).catch(()=>{});
   // look for networks the first time the Wi-Fi section is opened (a scan holds the board's web server for a few seconds)
   $('wifisec').addEventListener('toggle', () => { if ($('wifisec').open && !scanned) scan(); }); });
 </script>

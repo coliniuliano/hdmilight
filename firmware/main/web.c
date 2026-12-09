@@ -396,7 +396,7 @@ static esp_err_t h_reboot(httpd_req_t *req)
 esp_err_t hl_web_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 40;
     cfg.stack_size = 8192;
     cfg.core_id = 1;              /* network serving on core 1; capture/decode/pipeline own core 0 */
     cfg.lru_purge_enable = true;

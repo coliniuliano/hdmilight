@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-set(EXTRA_COMPONENT_DIRS components)
+set(EXTRA_COMPONENT_DIRS components usermods)   # usermods/<name>: one component per usermod (main/usermod.h)
 # The captive-portal DNS server (main/net.c: while the setup AP is up it answers every name with 192.168.4.1, so
 # joining the board's network pops the setup page by itself) is an ESP-IDF example component. Espressif has never
 # published it to the component registry, but it ships inside the IDF, so take it from the IDF in use rather than

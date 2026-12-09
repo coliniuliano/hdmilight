@@ -7,6 +7,7 @@
  * Board wiring: input = J1, output A = the TV (J2), output B = the MS2130. Output A is a pass-through of the input;
  * output B comes from the chip's Tx core, fed through the downscaler (half width and height, same frame rate) when
  * the input is 4K, because the MS2130 takes at most 4K30. The source is shown the TV's EDID without Dolby Vision.
+ * A usermod may set it up differently (hl_usermods_splitter_setup, before gsv_system_init).
  *
  * The library replays a GSV2001 product's firmware exactly (make -C gsv2001 check), including this board's layout.
  * No firmware found runs an output as a pass-through on one chip, so that part (page 1 reg 9 = 2) rests on the
@@ -26,6 +27,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "gsv_app.h"
+#include "usermod.h"
 
 static const char *TAG = "hdmi";
 #define GSV_ADDR7        (GSV_I2C_ADDR >> 1)        /* 0x58 */
@@ -430,10 +432,12 @@ static void hdmi_task(void *arg)
         gsv_k1_init_4k60 = 1;                     /* without it a 4K60 HDCP 2.2 input keeps losing vertical lock (gsv_core.c) */
         gsv_k1_tx_drive_floor[0] = s_opt_drive;   /* output A (the HDMI connector): gsv_tx.c says what was measured */
         gsv_app_edid_name = CONFIG_HL_ONEBOARD_EDID_NAME;   /* what a source calls this board while no TV's EDID is passed on */
+        gsv_k1_tx_gain_x1000[0] = gsv_k1_tx_gain_x1000[1] = 1000;   /* no picture gain on the Tx core */
+        hl_usermods_splitter_setup(&s_sys);       /* a usermod may set the splitter up differently */
         gsv_system_init(&s_sys);                  /* chip init tables, ports, links, built-in EDID */
         if (s_tick_errs) { ESP_LOGE(TAG, "%d I2C transfers failed during chip init", s_tick_errs); }
         ESP_LOGI(TAG, "splitter running (GSV2001): output A %s, output B %s", s_sys.passthrough_txa ? "passes the input through" : "on the Tx core",
-                 s_sys.scaler_txb ? "downscaled for 4K inputs" : "not scaled");
+                 s_sys.passthrough_txb ? "passes the input through" : s_sys.scaler_txb ? "downscaled for 4K inputs" : "not scaled");
         ESP_LOGI(TAG, "TV output: %s, driver setting at least %d", s_opt_tv_hdcp ? "HDCP when the input has it" : "no HDCP", s_opt_drive);
 
         hist("splitter started");
@@ -463,6 +467,7 @@ static void hdmi_task(void *arg)
             edid_follow_tv();
             gsv_fsm_run();
             gsv_app_route_update(&s_sys);
+            hl_usermods_splitter_tick(&s_sys);
             tv_hotplug_track();
             uint16_t took = (uint16_t)((esp_timer_get_time() - t0) / 1000);
             if (s_restart) { ESP_LOGW(TAG, "splitter set-up changed: starting it again"); break; }
@@ -505,6 +510,8 @@ void hl_hdmi_get_setup(int *passthrough, int *scale, int *tv_hdcp, int *drive)
 {
     *passthrough = s_opt_passthrough; *scale = s_opt_scale; *tv_hdcp = s_opt_tv_hdcp; *drive = s_opt_drive;
 }
+
+void hl_hdmi_restart(void) { s_restart = true; }
 
 void hl_hdmi_start(void)
 {

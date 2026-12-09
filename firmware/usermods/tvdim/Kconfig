@@ -1,0 +1,11 @@
+config HL_USERMOD_TV_DIM
+    bool "Usermod: TV dimming for a 1080p source"
+    default y
+    help
+        Built in, but off on every board until it is switched on in the web page's Usermods section (or with
+        POST /api/usermods?name=tvdim&on=1); it is stored per board. While it is off the splitter runs exactly as
+        without it. Switched on, the TV section gets a "TV picture" setting: in its dimmable mode the TV output
+        takes the splitter's Tx core, whose colour matrix scales the TV's picture down, and the capture chip gets
+        the pass-through, so the LEDs still see the picture at full level. That mode has no downscaler, so it is
+        for 1080p sources only (a 4K source would reach the capture chip as 4K, beyond the 4K30 it takes), and a
+        YCbCr 4:2:0 picture cannot be scaled. Say n to leave it out of the image.

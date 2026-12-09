@@ -60,6 +60,14 @@ opens on what the board is doing in one line, the on/off switch and brightness, 
 below apply as you change them, and the strip layout, updates, restarts and logs sit under "Set up once".
 Everything is also under `/api/`. There is no password on that page, so keep the board on a network you trust.
 
+**Usermods** are features few boards want. They are built in but off, and each is switched on for one board at a
+time in the page's Usermods section (or `POST /api/usermods?name=<name>&on=1`); while one is off the board behaves
+exactly as without it. Each lives in its own directory under `firmware/usermods/` and registers itself with the
+core, which never names it (`firmware/usermods/README.md`). There is one so far, **TV dimming**: for a 1080p
+source, the TV's picture is dimmed through the splitter's colour matrix while the LEDs keep seeing it at full
+level. It moves the TV onto the splitter's one processing core and gives the capture chip the untouched copy, so it
+is not for 4K sources. Leave a usermod out of the image with its Kconfig option (`CONFIG_HL_USERMOD_TV_DIM`).
+
 The LEDs fade out shortly after the TV goes to standby and come back when it wakes (the page has TV on/off
 buttons over CEC), and two seconds after the picture stops. While the TV is off the board sleeps: the capture
 chip is switched off and only the TV's hot-plug is watched.

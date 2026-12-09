@@ -421,9 +421,95 @@ static uint8_t csc_code(uint8_t c)   /* 0x0800efa0 */
 {
     return c == 0x42 ? 0x47 : c == 0x41 ? 0x43 : c == 2 ? 7 : c == 1 ? 3 : c == 0 ? 0x40 : c;
 }
+/* ---- not in any original: a picture gain on the Tx core's matrix (gsv_k1_tx_gain_x1000) ------------------------
+ * The core's matrix (page 0x40 regs 0x2c-0x43, enabled by 0x2b bit 7) is three rows of four 16-bit words: three
+ * coefficients and an offset. Rows are the output channels and columns the input channels, both in the order
+ * Cr/R, Y/G, Cb/B (the vendor's BT.709 YCbCr -> RGB table has its Y coefficient in the middle column of every row).
+ * Each word's low 13 bits are a signed value; 0x2b bits 6:5 are a scale s. A coefficient is value * 2^s / 4096 and an
+ * offset is value * 2^s / 16 in 8-bit codes: the full -> limited RGB table is 0x0dbc = 0.858 = 219/255 with offset
+ * 0x0100 = 16 at s = 0, and its inverse is 0x0950 = 1.164 with offset -149 = -18.6 at s = 1. Measured on the
+ * oneboard 2026-12-08: a 0.5 gain built this way halved the captured picture with no colour cast. The top three
+ * bits of reg 0x2c do not read back. A gain scales the picture towards the output's black (and zero chroma), which
+ * is the same as scaling the RGB light values before gamma -- it is not a linear-light dimmer. */
+uint16_t gsv_k1_tx_gain_x1000[2] = { 1000, 1000 };
+static uint8_t s_gain_on[2];       /* the matrix in the core is one this code wrote */
+
+static void csc_decode(const uint8_t *m, float c[3][3], float o[3])
+{
+    const float k = (float)(1 << ((m[0] & 0x7f) >> 5));
+    for (int r = 0; r < 3; r++)
+        for (int i = 0; i < 4; i++) {
+            int w = ((m[(r * 4 + i) * 2] << 8) | m[(r * 4 + i) * 2 + 1]) & 0x1fff;
+            if (w & 0x1000) w -= 0x2000;
+            if (i < 3) c[r][i] = w * k / 4096.0f; else o[r] = w * k / 16.0f;
+        }
+}
+static uint8_t csc_encode(float c[3][3], const float o[3], uint8_t *m)   /* returns 0x2b's value */
+{
+    float mc = 0, mo = 0;
+    for (int r = 0; r < 3; r++) {
+        for (int i = 0; i < 3; i++) { float a = c[r][i] < 0 ? -c[r][i] : c[r][i]; if (a > mc) mc = a; }
+        float a = o[r] < 0 ? -o[r] : o[r]; if (a > mo) mo = a;
+    }
+    int s = 0;
+    while (s < 3 && (mc * 4096.0f / (1 << s) > 4095.0f || mo * 16.0f / (1 << s) > 4095.0f)) s++;
+    for (int r = 0; r < 3; r++)
+        for (int i = 0; i < 4; i++) {
+            float x = i < 3 ? c[r][i] * 4096.0f : o[r] * 16.0f;
+            x /= (float)(1 << s);
+            int v = (int)(x < 0 ? x - 0.5f : x + 0.5f);
+            if (v > 4095) v = 4095; else if (v < -4096) v = -4096;
+            m[(r * 4 + i) * 2] = (uint8_t)((v >> 8) & 0x1f); m[(r * 4 + i) * 2 + 1] = (uint8_t)v;
+        }
+    return (uint8_t)(0x80 | (s << 5));
+}
+/* The matrix the driver would use for this output (its table, or none = identity), scaled by `gain` towards the
+ * output's black. -1 when the core cannot do it: YCbCr 4:2:0 (the datasheet: no conversion for it in the Tx core)
+ * or DVI, where tx_csc_apply owns the matrix. */
+static int tx_csc_gain_matrix(gsv_port *p, uint16_t gain, uint8_t *m, uint8_t *ctl)
+{
+    if (p->video->colorspace == 3 || p->status->hdmi_mode == 0) return -1;
+    uint8_t in = csc_code(p->video->v2), out = csc_code(p->video->v3), oc = out;
+    float c[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }, o[3] = { 0, 0, 0 }, b[3];
+    if (in != out && in != 0xff && out != 0xff) {
+        unsigned i = 0;
+        for (; gsv_csc_table[i].matrix != NULL; i++) if (gsv_csc_table[i].in_cs == in && gsv_csc_table[i].out_cs == out) break;
+        if (gsv_csc_table[i].matrix != NULL) csc_decode(gsv_csc_table[i].matrix, c, o); else oc = in;
+    } else if (out == 0xff) oc = in;
+    if (oc == 0xff) oc = p->video->colorspace == 0 ? 0x40 : 0x07;
+    /* black of the output: RGB 0x80 full range, 0x40 limited; YCbCr with bit 6 full range, else limited */
+    if (oc == 0x80) { b[0] = b[1] = b[2] = 0; }
+    else if (oc == 0x40) { b[0] = b[1] = b[2] = 16; }
+    else { b[0] = b[2] = 128; b[1] = (oc & 0x40) ? 0 : 16; }
+    const float g = gain / 1000.0f;
+    for (int r = 0; r < 3; r++) { for (int i = 0; i < 3; i++) c[r][i] *= g; o[r] = g * o[r] + (1 - g) * b[r]; }
+    *ctl = csc_encode(c, o, m);
+    return 0;
+}
+static int tx_csc_matrix(gsv_port *p);
+/* Put the gain into the core when it is not already there (one 25-byte read when it is). 1 = the output is scaled,
+ * 0 = gain 1000 (the driver's own matrix), -1 = not possible on this output now. */
+int gsv_tx_csc_gain_refresh(gsv_port *p)
+{
+    if ((p->id != 4 && p->id != 5) || p->idx != 0) return -1;
+    const int k = p->id == 5;
+    uint8_t m[24], ctl;
+    if (gsv_k1_tx_gain_x1000[k] >= 1000 || tx_csc_gain_matrix(p, gsv_k1_tx_gain_x1000[k], m, &ctl) != 0) {
+        if (s_gain_on[k]) { s_gain_on[k] = 0; tx_csc_matrix(p); }      /* back to the driver's own */
+        return gsv_k1_tx_gain_x1000[k] >= 1000 ? 0 : -1;
+    }
+    uint8_t cur[25];
+    bool same = gsv_read_block(gsv_rx_dev(p), 0x2b, cur, 25) == 0 && cur[0] == ctl;
+    for (int i = 0; same && i < 24; i++) if ((cur[1 + i] & ((i & 1) ? 0xff : 0x1f)) != m[i]) same = false;
+    if (!same) { gsv_write_block(gsv_rx_dev(p), 0x2c, m, 0x18); gsv_write_bits(gsv_rx_dev(p), 0x2b, 0xff, 0, ctl); }
+    s_gain_on[k] = 1;
+    return 1;
+}
+
 /* 0x080105bc: Tx colour-space-conversion matrix for in -> out colorimetry */
 static int tx_csc_matrix(gsv_port *p)
 {
+    if (gsv_k1_tx_gain_x1000[p->id == 5] < 1000 && gsv_tx_csc_gain_refresh(p) == 1) return 0;   /* not in the original */
     uint8_t in = csc_code(p->video->v2), out = csc_code(p->video->v3);
     if (in == out || in == 0xff || out == 0xff || p->video->colorspace == 3) { gsv_write_bits(gsv_rx_dev(p), 0x2b, 0x80, 7, 0); return 0; }
     for (unsigned i = 0; gsv_csc_table[i].matrix != NULL; i++) {

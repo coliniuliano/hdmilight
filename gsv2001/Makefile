@@ -51,6 +51,7 @@ check-%: build/replay build/%.txt
 	./build/replay build/$*.txt $(TICKS_$*) $(ARGS_$*)
 check-board-setup: build/smoke_board
 	./build/smoke_board
+	./build/smoke_board swapped
 check: check-init $(addprefix check-,$(SCEN)) check-board-setup
 clean:
 	rm -rf build

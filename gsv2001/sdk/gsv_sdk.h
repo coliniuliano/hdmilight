@@ -19,10 +19,11 @@
  * 0x0802.... / 0x0803.... in Kramer's). Names come from the SDK's own debug strings where they exist.
  *
  * `make -C gsv2001 check` replays 18 scenarios against tools/emu.py and stops at the first transaction that
- * differs. Four things depart from the Kramer driver on purpose, each explained where it is written:
+ * differs. Six things depart from the Kramer driver on purpose, each explained where it is written:
  * gsv_k1_init_4k60 (gsv_core.c, with what was measured), gsv_k1_tx_drive_floor (gsv_tx.c, likewise), the
- * no_hdcp flag (gsv_core.c, gsv_tx.c) and quieter logging. All four are off by default, which is why the
- * replays still match.
+ * no_hdcp flag (gsv_core.c, gsv_tx.c), gsv_k1_tx_gain_x1000 (gsv_tx.c: a picture gain in the Tx core's colour
+ * matrix), output B as the pass-through (passthrough_txb, app/gsv_app.c) and quieter logging. All are off by
+ * default, which is why the replays still match; tests/smoke_board.c covers the gain and the swapped outputs.
  *
  * The chip: I2C address 0x58, 16-bit register address (page, register). Pages 0x00 to 0x05 chip and Rx core,
  * 0x12 scaler, 0x20 to 0x29 Rx port, 0x40/0x42 Tx core, 0x60 to 0x63 and 0x70 to 0x73 outputs A and B. */
@@ -51,8 +52,10 @@ int gsv_write_block(uint32_t dev, uint8_t reg, const uint8_t *data, uint16_t len
 /* ---- objects --------------------------------------------------------------------------------------------- */
 extern uint8_t  gsv_k1_init_4k60;            /* GSV2001: chip init adds the newer SDK's page 0x20 reg 0x46 = 0x84 (gsv_core.c) */
 extern uint8_t  gsv_k1_tx_drive_floor[2];    /* GSV2001: lowest output-driver setting (0..2) output A / B may use (gsv_tx.c) */
+extern uint16_t gsv_k1_tx_gain_x1000[2];     /* not in the original: picture gain of output A / B on the Tx core, 1000 = none (gsv_tx.c) */
 
 typedef struct gsv_port gsv_port;
+int gsv_tx_csc_gain_refresh(gsv_port *p);     /* put that gain into the core if it is not there: 1 scaled, 0 none, -1 not possible */
 
 typedef struct {
     uint8_t   c0, c1;

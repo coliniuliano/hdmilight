@@ -10,6 +10,7 @@ typedef struct {
     gsv_port  rx0, txa, txb, scaler, color;    /* color is never created: only a place-holder for gsv_route_set */
     uint8_t   scaler_txa, scaler_txb;      /* DIP: downscale this output when the input is 4K */
     uint8_t   passthrough_txa;             /* output A is a pass-through of the input instead of taking the Tx core */
+    uint8_t   passthrough_txb;             /* output B is the pass-through instead (output A then takes the core): not with passthrough_txa */
     uint8_t   no_hdcp_txa;                 /* never try HDCP on output A either (output B never does) */
     uint8_t   edid[256];                   /* what the Rx presents to the source */
 } gsv_system;
