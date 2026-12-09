@@ -123,6 +123,10 @@ static cJSON *settings_json(void)
 
 static void board_json(cJSON *board) { cJSON_AddItemToObject(board, "tvdim", settings_json()); }
 
+/* the light level other usermods step: 100 while not dimmed; -1 in pass-through mode, where nothing can dim */
+static int level_get(void) { return !s_mode ? -1 : s_want ? s_pct : 100; }
+static void level_set(int pct) { set(-1, 1, pct); }
+
 static esp_err_t h_tvdim(httpd_req_t *req)
 {
     char q[64], v[8]; int mode = -1, on = -1, pct = -1;
@@ -164,5 +168,8 @@ HL_USERMOD(tvdim) = {
     .board_json = board_json,
     .splitter_setup = splitter_setup,
     .splitter_tick = splitter_tick,
+    .level_title = "TV picture",
+    .level_get = level_get,
+    .level_set = level_set,
     .ui = tvdim_js,
 };

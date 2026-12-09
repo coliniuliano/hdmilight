@@ -67,6 +67,11 @@ void hl_usermods_splitter_tick(gsv_system *s)
     HL_USERMOD_FOREACH(m) if (m->splitter_tick && s_on[index_of(m)]) m->splitter_tick(s);
 }
 
+void hl_usermods_cec_frame(const uint8_t *data, int len)
+{
+    HL_USERMOD_FOREACH(m) if (m->cec_frame && s_on[index_of(m)]) m->cec_frame(data, len);
+}
+
 /* ---- HTTP ---- */
 static esp_err_t send_json(httpd_req_t *req, cJSON *j)
 {

@@ -87,3 +87,10 @@ void cec_policy_init(cec_policy *p);
  * the frame was addressed to it). *changed is set when the TV state changed. */
 bool cec_policy_frame(cec_policy *p, const cec_frame *f, cec_frame *reply, bool *changed);
 const char *cec_tv_state_name(cec_tv_state s);
+
+/* ---- remote-control buttons ---- */
+/* A button press as the bus carries it: <User Control Pressed> (0x44) or <Vendor Remote Button Down> (0x8a), from
+ * anyone to anyone. Writes the opcode and up to CEC_KEY_MAX - 1 operand bytes to key (sender and destination are left
+ * out, so the same button matches whichever source is active) and returns how many; 0 = not a button press. */
+#define CEC_KEY_MAX 4
+int cec_button_key(const uint8_t *data, int len, uint8_t key[CEC_KEY_MAX]);

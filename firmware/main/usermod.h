@@ -21,6 +21,10 @@
  *   board_json       /api/board, while on: add its own object (web server task)
  *   splitter_setup   the splitter is about to be set up, while on: may change the layout (splitter task)
  *   splitter_tick    every 20 ms splitter tick while it runs, while on (splitter task)
+ *   cec_frame        every CEC frame heard, while on (CEC task, 6 KB of stack)
+ *   level_get/set    a 1..100 % level another usermod may step (the remote buttons do), named by level_title
+ *                    ("TV picture"); get returns -1 while it cannot be changed. Called from other usermods' hooks,
+ *                    only while this usermod is on.
  *   ui               a script the page loads (GET /api/usermods/ui?name=<name>): it calls hlUsermod(name, handlers),
  *                    see www/index.html. */
 #pragma once
@@ -42,6 +46,10 @@ typedef struct hl_usermod {
     void      (*board_json)(cJSON *board);
     void      (*splitter_setup)(gsv_system *s);
     void      (*splitter_tick)(gsv_system *s);
+    void      (*cec_frame)(const uint8_t *data, int len);
+    const char *level_title;
+    int       (*level_get)(void);
+    void      (*level_set)(int pct);
     const char *ui;                       /* NUL-terminated (EMBED_TXTFILES) */
 } hl_usermod_t;
 
@@ -62,3 +70,4 @@ esp_err_t hl_usermods_register_http(httpd_handle_t httpd);   /* GET|POST /api/us
 void      hl_usermods_board_json(cJSON *board);
 void      hl_usermods_splitter_setup(gsv_system *s);
 void      hl_usermods_splitter_tick(gsv_system *s);
+void      hl_usermods_cec_frame(const uint8_t *data, int len);

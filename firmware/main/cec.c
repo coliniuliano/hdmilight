@@ -14,6 +14,7 @@
  * in the same instant is not checked; the TV's hot-plug still shows whether a Standby or Image View On worked. */
 #include "oneboard.h"
 #include "cec_core.h"
+#include "usermod.h"
 #include <string.h>
 #include <stdio.h>
 #include "driver/gpio.h"
@@ -175,6 +176,7 @@ static void cec_task(void *arg)
         }
         if (!got) continue;
         note_frame(&f);
+        hl_usermods_cec_frame(f.data, f.len);
         cec_policy_frame(&pol, &f, &reply, &changed);
         if (changed) {
             ESP_LOGI(TAG, "CEC says the TV is %s", cec_tv_state_name(pol.tv));
@@ -299,7 +301,7 @@ void hl_cec_start(void)
         ESP_LOGE(TAG, "timer setup failed: cannot switch the TV");
         vSemaphoreDelete(s_txm); s_txm = NULL;
     }
-    xTaskCreatePinnedToCore(cec_task, "cec", 4096, NULL, 5, NULL, 1);
+    xTaskCreatePinnedToCore(cec_task, "cec", 6144, NULL, 5, NULL, 1);   /* usermods' cec_frame hooks run here, and may save settings */
     rx_start();
     ESP_LOGI(TAG, "TV state from its hot-plug%s", s_pub.follow ? ", LEDs follow it" : "");
 }

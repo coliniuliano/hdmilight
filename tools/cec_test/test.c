@@ -155,6 +155,15 @@ int main(void)
     expect("...a broadcast is not answered", !cec_policy_frame(&p, FR(0x0f, 0x83), &r, &ch));
     expect("...Standby addressed to this board is not answered", !cec_policy_frame(&p, FR(0x0e, 0x36), &r, &ch));
 
+    {
+        uint8_t k[CEC_KEY_MAX];
+        static const uint8_t ucp[] = { 0x04, 0x44, 0x71 }, vrb[] = { 0x08, 0x8a, 0x12, 0x34, 0x56, 0x78 }, rel[] = { 0x04, 0x45 }, ucp0[] = { 0x04, 0x44 };
+        expect("button: User Control Pressed gives opcode and key code", cec_button_key(ucp, 3, k) == 2 && k[0] == 0x44 && k[1] == 0x71);
+        expect("button: Vendor Remote Button Down keeps the first three operands", cec_button_key(vrb, 6, k) == 4 && k[0] == 0x8a && k[3] == 0x56);
+        expect("button: User Control Released is not a press", cec_button_key(rel, 2, k) == 0);
+        expect("button: a press with no key code is ignored", cec_button_key(ucp0, 2, k) == 0);
+    }
+
     printf(fails ? "%d FAILED\n" : "all ok\n", fails);
     return fails ? 1 : 0;
 }

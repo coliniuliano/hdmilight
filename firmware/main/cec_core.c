@@ -104,7 +104,7 @@ enum {
     OP_USER_CONTROL_PRESSED = 0x44, OP_GIVE_OSD_NAME = 0x46, OP_ROUTING_CHANGE = 0x80, OP_ACTIVE_SOURCE = 0x82,
     OP_GIVE_PHYSICAL_ADDRESS = 0x83, OP_REQUEST_ACTIVE_SOURCE = 0x85, OP_SET_STREAM_PATH = 0x86, OP_GIVE_VENDOR_ID = 0x8c,
     OP_GIVE_POWER_STATUS = 0x8f, OP_REPORT_POWER_STATUS = 0x90, OP_GET_MENU_LANGUAGE = 0x91, OP_CEC_VERSION = 0x9e,
-    OP_GET_CEC_VERSION = 0x9f, OP_ABORT = 0xff,
+    OP_GET_CEC_VERSION = 0x9f, OP_VENDOR_REMOTE_BUTTON_DOWN = 0x8a, OP_ABORT = 0xff,
 };
 
 void cec_policy_init(cec_policy *p) { memset(p, 0, sizeof *p); p->my_addr = CEC_ADDR_NONE; }
@@ -151,4 +151,12 @@ bool cec_policy_frame(cec_policy *p, const cec_frame *f, cec_frame *reply, bool 
     }
     if (changed) *changed = p->tv != before;
     return send;
+}
+
+int cec_button_key(const uint8_t *data, int len, uint8_t key[CEC_KEY_MAX])
+{
+    if (len < 3 || (data[1] != OP_USER_CONTROL_PRESSED && data[1] != OP_VENDOR_REMOTE_BUTTON_DOWN)) return 0;
+    int n = len - 1 < CEC_KEY_MAX ? len - 1 : CEC_KEY_MAX;
+    memcpy(key, data + 1, (size_t)n);
+    return n;
 }

@@ -1,0 +1,9 @@
+config HL_USERMOD_CEC_KEYS
+    bool "Usermod: remote buttons over CEC"
+    default y
+    help
+        Built in, but off on every board until it is switched on in the web page's Usermods section (or with
+        POST /api/usermods?name=ceckeys&on=1). Switched on, buttons on the TV's remote that the TV passes on over
+        CEC can be learned and mapped to the lights' brightness and to other usermods' levels (the TV dimming
+        level), each up or down in 20 % steps; below 20 % the lights go off and a usermod's level goes to 1 %. The
+        board only listens: the playing device still gets the button. Say n to leave it out of the image.
